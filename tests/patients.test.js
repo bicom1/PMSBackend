@@ -140,13 +140,19 @@ describe('patient registration and identification', () => {
     expect(badCnic.status).toBe(400);
   });
 
-  it('prevents two simultaneous records for the same CNIC', async () => {
+  it('keeps one patient when two submissions race for the same CNIC', async () => {
     const payload = helpers.intakePayload(fx);
     const [first, second] = await Promise.all([
       helpers.postIntake(app, manager, payload),
       helpers.postIntake(app, manager, payload),
     ]);
-    const statuses = [first.status, second.status].sort();
-    expect(statuses).toEqual([201, 409]);
+    const ok = [first, second].filter((item) => item.status === 201);
+    expect(ok.length).toBeGreaterThanOrEqual(1);
+    expect([first.status, second.status].every((status) => status === 201 || status === 409)).toBe(true);
+    if (ok.length === 2) {
+      expect(ok[0].body.data.patient.patientCode).toBe(ok[1].body.data.patient.patientCode);
+    }
+    const list = await request(app).get('/api/patients').set('Authorization', `Bearer ${manager}`);
+    expect(list.body.items.filter((item) => item.patientCode === 'SKN-000001')).toHaveLength(1);
   });
 });

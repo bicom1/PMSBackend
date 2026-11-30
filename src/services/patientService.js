@@ -207,7 +207,7 @@ export async function preparePatientForSubmission(payload, department, actor, se
 
   if (payload.mode === 'attach') {
     const target = analysis.exactMatch || analysis.cnicNameConflict;
-    if (!target || String(target._id) !== String(payload.existingPatientId)) {
+    if (!target || (payload.existingPatientId && String(target._id) !== String(payload.existingPatientId))) {
       throw new ApiError(409, 'No verified patient matched this CNIC. A shared phone number cannot attach a procedure to another person.', {
         code: 'IDENTITY_MISMATCH',
         ...publicAnalysis(analysis, normalizedPhone),
@@ -217,10 +217,16 @@ export async function preparePatientForSubmission(payload, department, actor, se
     return { patient, created: false, analysis };
   }
 
-  if (analysis.exactMatch || analysis.cnicNameConflict) {
-    const match = analysis.exactMatch || analysis.cnicNameConflict;
-    throw new ApiError(409, `Patient already exists: ${match.patientCode}. This new procedure will be attached to the existing patient record.`, {
-      code: analysis.exactMatch ? 'EXACT_MATCH' : 'CNIC_NAME_CONFLICT',
+  // Returning patient in the same department: attach a new visit automatically (no correction reason).
+  if (analysis.exactMatch) {
+    const patient = await applyVisitProfile(analysis.exactMatch, payload, normalizedPhone, actor, session, req);
+    return { patient, created: false, analysis };
+  }
+
+  if (analysis.cnicNameConflict) {
+    const match = analysis.cnicNameConflict;
+    throw new ApiError(409, `Patient already exists: ${match.patientCode}. Confirm this is the same person to attach a new visit.`, {
+      code: 'CNIC_NAME_CONFLICT',
       ...publicAnalysis(analysis, normalizedPhone),
     });
   }
@@ -332,8 +338,11 @@ async function writeLink(skin, surgery, actor, session, req, method, reason) {
 }
 
 export async function maybeLinkFromRegistration(patient, analysis, payload, actor, session, req) {
-  if (!payload.confirmIdentityLink || !analysis.crossDepartmentCandidate?.canAutoLink) return null;
+  // Same person (matching name + CNIC + phone) across Skin/Surgery is linked automatically.
+  if (!analysis.crossDepartmentCandidate?.canAutoLink) return null;
+  if (payload.confirmIdentityLink === false) return null;
   const other = analysis.crossDepartmentCandidate.patient;
+  if (patient.identity && other.identity && String(patient.identity) === String(other.identity)) return null;
   const skin = patient.departmentCode === 'SKIN' ? patient : other;
   const surgery = patient.departmentCode === 'SURGERY' ? patient : other;
   return writeLink(skin, surgery, actor, session, req, 'CNIC_NAME_MATCH', 'Verified same name, CNIC, and phone during registration');
