@@ -183,6 +183,20 @@ export const visitUpdateSchema = requestSchema({
   }).strict(),
 });
 
+export const surgeryDetailsUpdateSchema = requestSchema({
+  params: z.object({ id: objectId }),
+  body: z.object({
+    anesthesiaType: z.string().max(80).optional().or(z.literal('')),
+    diet: z.string().max(80).optional().or(z.literal('')),
+    bloodTestStatus: z.string().max(80).optional().or(z.literal('')),
+    locationOfSurgery: z.string().max(80).optional().or(z.literal('')),
+    mri: z.string().max(80).optional().or(z.literal('')),
+    surgeryCost: z.union([z.number().min(0).max(100000000), z.literal(''), z.null()]).optional(),
+    followUpSessions: z.union([z.number().int().min(0).max(500), z.literal(''), z.null()]).optional(),
+    anyOther: z.string().max(2000).optional().or(z.literal('')),
+  }).strict(),
+});
+
 export const formFieldListSchema = requestSchema({
   query: z.object({
     departmentCode: z.enum(['SKIN', 'SURGERY']).optional(),

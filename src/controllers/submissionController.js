@@ -32,6 +32,10 @@ export const visit = asyncHandler(async (req, res) => {
   res.json({ success: true, data: await submissions.updateVisitDetails(req.params.id, req.body, req.user, req) });
 });
 
+export const surgeryDetails = asyncHandler(async (req, res) => {
+  res.json({ success: true, data: await submissions.updateSurgeryDetails(req.params.id, req.body, req.user, req) });
+});
+
 export const operationalRemark = asyncHandler(async (req, res) => {
   res.json({ success: true, data: await submissions.updateOperationalRemark(req.params.id, req.body.text, req.user, req) });
 });

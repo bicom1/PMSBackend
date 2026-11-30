@@ -96,6 +96,7 @@ export function registerRoutes(app) {
   submissionRouter.patch('/:id/booking', authorize(...staff), validate(schemas.bookingSchema), submissions.booking);
   submissionRouter.patch('/:id/doctor', authorize(...staff), validate(schemas.reassignSchema), submissions.reassign);
   submissionRouter.patch('/:id/visit', authorize(...staff), validate(schemas.visitUpdateSchema), submissions.visit);
+  submissionRouter.patch('/:id/surgery-details', authorize(...staff), validate(schemas.surgeryDetailsUpdateSchema), submissions.surgeryDetails);
   submissionRouter.patch('/:id/consultation', authorize(...staff), validate(schemas.consultationSchema), submissions.consultation);
   submissionRouter.patch('/:id/operational-remark', authorize(...staff), validate(schemas.remarkTextSchema), submissions.operationalRemark);
   submissionRouter.post('/:id/documents', authorize(...staff), validate(schemas.idSchema), uploadPdfs, submissions.upload);

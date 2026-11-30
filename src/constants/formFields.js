@@ -34,14 +34,14 @@ const shared = (departmentCode) => [
 ];
 
 const surgeryDetails = [
-  field('SURGERY', { key: 'anesthesiaType', label: 'Anesthesia type', section: 'details', fieldType: 'select', optionsSource: 'ANESTHESIA_TYPE', allowCustom: true, sortOrder: 10 }),
-  field('SURGERY', { key: 'diet', label: 'Diet', section: 'details', fieldType: 'select', optionsSource: 'DIET', allowCustom: true, sortOrder: 20 }),
-  field('SURGERY', { key: 'bloodTestStatus', label: 'Blood test status', section: 'details', fieldType: 'select', optionsSource: 'BLOOD_TEST_STATUS', allowCustom: true, sortOrder: 30 }),
-  field('SURGERY', { key: 'locationOfSurgery', label: 'Location of surgery', section: 'details', fieldType: 'select', optionsSource: 'SURGERY_LOCATION', allowCustom: true, sortOrder: 40 }),
-  field('SURGERY', { key: 'mri', label: 'MRI', section: 'details', fieldType: 'select', optionsSource: 'MRI_STATUS', allowCustom: true, sortOrder: 50 }),
-  field('SURGERY', { key: 'surgeryCost', label: 'Surgery cost', section: 'details', fieldType: 'number', sortOrder: 60 }),
-  field('SURGERY', { key: 'followUpSessions', label: 'Follow-up sessions', section: 'details', fieldType: 'select', optionsSource: 'FOLLOW_UP', allowCustom: true, sortOrder: 70 }),
-  field('SURGERY', { key: 'anyOther', label: 'Any other', section: 'details', fieldType: 'textarea', sortOrder: 80 }),
+  field('SURGERY', { key: 'anesthesiaType', label: 'Anesthesia type', section: 'details', fieldType: 'select', optionsSource: 'ANESTHESIA_TYPE', allowCustom: true, sortOrder: 10, placeholder: 'Select anesthesia type' }),
+  field('SURGERY', { key: 'diet', label: 'Diet', section: 'details', fieldType: 'select', optionsSource: 'DIET', allowCustom: true, sortOrder: 20, placeholder: 'Select diet' }),
+  field('SURGERY', { key: 'bloodTestStatus', label: 'Blood test status', section: 'details', fieldType: 'select', optionsSource: 'BLOOD_TEST_STATUS', allowCustom: true, sortOrder: 30, placeholder: 'Select blood test status' }),
+  field('SURGERY', { key: 'locationOfSurgery', label: 'Location of surgery', section: 'details', fieldType: 'select', optionsSource: 'SURGERY_LOCATION', allowCustom: true, sortOrder: 40, placeholder: 'Select location of surgery' }),
+  field('SURGERY', { key: 'mri', label: 'MRI', section: 'details', fieldType: 'select', optionsSource: 'MRI_STATUS', allowCustom: true, sortOrder: 50, placeholder: 'Select MRI status' }),
+  field('SURGERY', { key: 'surgeryCost', label: 'Surgery cost', section: 'details', fieldType: 'number', sortOrder: 60, placeholder: 'Enter surgery cost' }),
+  field('SURGERY', { key: 'followUpSessions', label: 'Follow-up sessions', section: 'details', fieldType: 'select', optionsSource: 'FOLLOW_UP', allowCustom: true, sortOrder: 70, placeholder: 'Select follow-up sessions' }),
+  field('SURGERY', { key: 'anyOther', label: 'Any other', section: 'details', fieldType: 'textarea', sortOrder: 80, placeholder: 'Any other notes' }),
 ];
 
 export const DEFAULT_FORM_FIELDS = [

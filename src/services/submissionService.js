@@ -251,11 +251,37 @@ function capabilitiesFor(actor, submission) {
     canChangeDoctor: actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER,
     canUpload: actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER,
     canEditOperational: actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER,
+    canEditSurgeryDetails: (actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER)
+      && submission.departmentCode === 'SURGERY',
     canViewClinical: actor.role !== ROLES.CLINIC_MANAGER,
     canViewClinicalRemarks: [ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.DOCTOR].includes(actor.role),
     canEditClinical: assignedDoctor,
     canUpdateConsultation: assignedDoctor || actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER,
   };
+}
+
+async function findOtherDepartmentByCnic(patient) {
+  const otherCode = patient.departmentCode === 'SKIN' ? 'SURGERY' : 'SKIN';
+  if (patient.identity) {
+    const identity = await PatientIdentity.findById(patient.identity);
+    if (identity?.isActive !== false) {
+      const otherId = patient.departmentCode === 'SKIN' ? identity?.surgeryPatient : identity?.skinPatient;
+      if (otherId && String(otherId) !== String(patient._id)) {
+        const linked = await Patient.findOne({ _id: otherId, isDeleted: false });
+        if (linked) return linked;
+      }
+    }
+  }
+  if (!patient.cnicHash) return null;
+  const candidates = await Patient.find({
+    isDeleted: false,
+    cnicHash: patient.cnicHash,
+    departmentCode: otherCode,
+  }).limit(10);
+  if (!candidates.length) return null;
+  return candidates.find((item) => item.normalizedName === patient.normalizedName && item.normalizedPhone === patient.normalizedPhone)
+    || candidates.find((item) => item.normalizedName === patient.normalizedName)
+    || candidates[0];
 }
 
 async function historyFor(patient, anchor, actor) {
@@ -269,57 +295,20 @@ async function historyFor(patient, anchor, actor) {
     submissions: await decorateHistory(same, actor, anchor),
   });
   if (![ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.DOCTOR].includes(actor.role)) return groups;
-  if (!patient.identity && [ROLES.ADMIN, ROLES.CLINIC_MANAGER].includes(actor.role)) {
-    const other = await Patient.findOne({
-      isDeleted: false,
-      cnicHash: patient.cnicHash,
-      normalizedName: patient.normalizedName,
-      normalizedPhone: patient.normalizedPhone,
-      departmentCode: patient.departmentCode === 'SKIN' ? 'SURGERY' : 'SKIN',
+
+  // Same CNIC with Skin + Surgery treatments: show both department IDs in medical history.
+  const other = await findOtherDepartmentByCnic(patient);
+  if (other) {
+    groups[0].sameCnic = true;
+    const submissions = await Submission.find({ patient: other._id, isDeleted: false }).sort({ formDate: -1, createdAt: -1 }).limit(100);
+    groups.push({
+      departmentCode: other.departmentCode,
+      patientCode: other.patientCode,
+      patientName: other.fullName,
+      linked: true,
+      sameCnic: true,
+      submissions: await decorateHistory(submissions, actor, anchor),
     });
-    if (other) {
-      const submissions = await Submission.find({ patient: other._id, isDeleted: false }).sort({ formDate: -1 }).limit(100);
-      groups.push({
-        departmentCode: other.departmentCode,
-        patientCode: other.patientCode,
-        patientName: other.fullName,
-        linked: true,
-        submissions: await decorateHistory(submissions, actor, anchor),
-      });
-    }
-    return groups;
-  }
-  if (!patient.identity) return groups;
-  if (actor.role === ROLES.CLINIC_MANAGER) {
-    const identity = await PatientIdentity.findById(patient.identity);
-    const otherId = patient.departmentCode === 'SKIN' ? identity?.surgeryPatient : identity?.skinPatient;
-    if (otherId) {
-      const other = await Patient.findById(otherId);
-      const submissions = other ? await Submission.find({ patient: other._id, isDeleted: false }).sort({ formDate: -1 }).limit(100) : [];
-      groups.push({
-        departmentCode: other?.departmentCode,
-        patientCode: other?.patientCode,
-        patientName: other?.fullName,
-        linked: true,
-        submissions: await decorateHistory(submissions, actor, anchor),
-      });
-    }
-    return groups;
-  }
-  const identity = await PatientIdentity.findOne({ _id: patient.identity, isActive: true });
-  const otherId = patient.departmentCode === 'SKIN' ? identity?.surgeryPatient : identity?.skinPatient;
-  if (otherId && String(otherId) !== String(patient._id)) {
-    const other = await Patient.findById(otherId);
-    if (other && !other.isDeleted) {
-      const submissions = await Submission.find({ patient: other._id, isDeleted: false }).sort({ formDate: -1 }).limit(100);
-      groups.push({
-        departmentCode: other.departmentCode,
-        patientCode: other.patientCode,
-        patientName: other.fullName,
-        linked: true,
-        submissions: await decorateHistory(submissions, actor, anchor),
-      });
-    }
   }
   return groups;
 }
@@ -814,6 +803,78 @@ export async function updateVisitDetails(id, input, actor, req) {
     req,
   });
   return presentSubmission(submission);
+}
+
+export async function updateSurgeryDetails(id, input, actor, req) {
+  if (![ROLES.ADMIN, ROLES.CLINIC_MANAGER].includes(actor.role)) {
+    throw new ApiError(403, 'You do not have permission to update surgery details');
+  }
+  const submission = await Submission.findOne({ _id: id, isDeleted: false });
+  if (!submission) throw new ApiError(404, 'Submission not found');
+  if (submission.departmentCode !== 'SURGERY') {
+    throw new ApiError(400, 'Surgery details are only available on surgery forms');
+  }
+
+  let detail = await SurgerySubmissionDetail.findOne({ submission: submission._id });
+  if (!detail) {
+    detail = new SurgerySubmissionDetail({ submission: submission._id, pendingClinicConfirmation: true });
+  }
+  const previous = {
+    anesthesiaType: detail.anesthesiaType,
+    diet: detail.diet,
+    bloodTestStatus: detail.bloodTestStatus,
+    locationOfSurgery: detail.locationOfSurgery,
+    mri: detail.mri,
+    surgeryCost: detail.surgeryCost,
+    followUpSessions: detail.followUpSessions,
+    anyOther: detail.anyOther,
+  };
+
+  for (const select of SURGERY_SELECTS) {
+    if (!Object.prototype.hasOwnProperty.call(input, select.key)) continue;
+    const raw = String(input[select.key] || '').trim();
+    if (!raw) {
+      detail[select.key] = '';
+      detail[`${select.key}Label`] = '';
+      continue;
+    }
+    const selected = await optionLabel(select.type, raw);
+    detail[select.key] = selected.value;
+    detail[`${select.key}Label`] = selected.label;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(input, 'surgeryCost')) {
+    const raw = input.surgeryCost;
+    detail.surgeryCost = raw === '' || raw == null ? null : Number(raw);
+  }
+  if (Object.prototype.hasOwnProperty.call(input, 'followUpSessions')) {
+    const raw = input.followUpSessions;
+    detail.followUpSessions = raw === '' || raw == null ? null : Number(raw);
+  }
+  if (Object.prototype.hasOwnProperty.call(input, 'anyOther')) {
+    detail.anyOther = String(input.anyOther || '').trim();
+  }
+
+  await detail.save();
+  await writeAudit({
+    actor,
+    action: AUDIT.SURGERY_DETAILS_UPDATED,
+    entityType: 'SurgerySubmissionDetail',
+    entityId: detail._id,
+    previousValue: previous,
+    newValue: {
+      anesthesiaType: detail.anesthesiaType,
+      diet: detail.diet,
+      bloodTestStatus: detail.bloodTestStatus,
+      locationOfSurgery: detail.locationOfSurgery,
+      mri: detail.mri,
+      surgeryCost: detail.surgeryCost,
+      followUpSessions: detail.followUpSessions,
+      anyOther: detail.anyOther,
+    },
+    req,
+  });
+  return detail.toObject();
 }
 
 export async function updateOperationalRemark(id, text, actor, req) {

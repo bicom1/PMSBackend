@@ -34,6 +34,22 @@ export async function ensureFormFields() {
     { key: 'referredBy', isSystem: true },
     { $set: { placeholder: 'Select referral source' } },
   );
+  const surgeryPlaceholders = {
+    anesthesiaType: 'Select anesthesia type',
+    diet: 'Select diet',
+    bloodTestStatus: 'Select blood test status',
+    locationOfSurgery: 'Select location of surgery',
+    mri: 'Select MRI status',
+    surgeryCost: 'Enter surgery cost',
+    followUpSessions: 'Select follow-up sessions',
+    anyOther: 'Any other notes',
+  };
+  for (const [key, placeholder] of Object.entries(surgeryPlaceholders)) {
+    await FormField.updateMany(
+      { departmentCode: 'SURGERY', key, isSystem: true },
+      { $set: { placeholder } },
+    );
+  }
 }
 
 export async function listFormFields(query = {}) {

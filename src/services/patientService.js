@@ -522,17 +522,44 @@ export async function getPatient(id, actor) {
       const otherId = patient.departmentCode === 'SKIN' ? identity.surgeryPatient : identity.skinPatient;
       if (otherId && String(otherId) !== String(patient._id)) {
         const other = await Patient.findById(otherId);
-        linked = other ? { patientCode: other.patientCode, departmentCode: other.departmentCode, fullName: other.fullName, id: other._id } : null;
+        linked = other ? { patientCode: other.patientCode, departmentCode: other.departmentCode, fullName: other.fullName, id: other._id, sameCnic: true } : null;
       }
+    }
+  }
+  if (!linked && patient.cnicHash) {
+    const otherCode = patient.departmentCode === 'SKIN' ? 'SURGERY' : 'SKIN';
+    const candidates = await Patient.find({
+      isDeleted: false,
+      cnicHash: patient.cnicHash,
+      departmentCode: otherCode,
+    }).limit(10);
+    const other = candidates.find((item) => item.normalizedName === patient.normalizedName && item.normalizedPhone === patient.normalizedPhone)
+      || candidates.find((item) => item.normalizedName === patient.normalizedName)
+      || candidates[0];
+    if (other) {
+      linked = {
+        patientCode: other.patientCode,
+        departmentCode: other.departmentCode,
+        fullName: other.fullName,
+        id: other._id,
+        sameCnic: true,
+      };
     }
   }
   await markRecordOpened(actor._id, 'PATIENT', patient._id);
   const staff = [ROLES.ADMIN, ROLES.CLINIC_MANAGER].includes(actor.role);
   const related = staff ? await samePersonRecords([patient]) : [];
-  const appointments = staff
-    ? [appointmentOf(patient), ...related.filter((item) => matchesSamePerson(patient, item)).map(appointmentOf)]
-      .sort((left, right) => left.departmentCode.localeCompare(right.departmentCode))
-    : [appointmentOf(patient)];
+  let appointments = [appointmentOf(patient)];
+  if (staff) {
+    const byId = new Map([[String(patient._id), appointmentOf(patient)]]);
+    for (const item of related) {
+      if (String(item._id) === String(patient._id)) continue;
+      if (item.departmentCode === patient.departmentCode) continue;
+      if (item.cnicHash !== patient.cnicHash) continue;
+      byId.set(String(item._id), appointmentOf(item));
+    }
+    appointments = [...byId.values()].sort((left, right) => left.departmentCode.localeCompare(right.departmentCode));
+  }
   return { patient: presentPatient(patient, { includeCnic: true }), linked, appointments };
 }
 
