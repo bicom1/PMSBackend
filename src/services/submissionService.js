@@ -273,15 +273,12 @@ async function findOtherDepartmentByCnic(patient) {
     }
   }
   if (!patient.cnicHash) return null;
-  const candidates = await Patient.find({
+  // Same CNIC in the other department is the same patient, even if the name differs.
+  return Patient.findOne({
     isDeleted: false,
     cnicHash: patient.cnicHash,
     departmentCode: otherCode,
-  }).limit(10);
-  if (!candidates.length) return null;
-  return candidates.find((item) => item.normalizedName === patient.normalizedName && item.normalizedPhone === patient.normalizedPhone)
-    || candidates.find((item) => item.normalizedName === patient.normalizedName)
-    || candidates[0];
+  });
 }
 
 async function historyFor(patient, anchor, actor) {

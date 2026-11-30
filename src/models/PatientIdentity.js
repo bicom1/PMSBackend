@@ -8,7 +8,7 @@ const patientIdentitySchema = new mongoose.Schema(
     normalizedPhone: { type: String, default: '' },
     skinPatient: { type: mongoose.Schema.Types.ObjectId, ref: 'Patient', default: null },
     surgeryPatient: { type: mongoose.Schema.Types.ObjectId, ref: 'Patient', default: null },
-    method: { type: String, enum: ['CNIC_NAME_MATCH', 'ADMIN_MANUAL'], required: true },
+    method: { type: String, enum: ['CNIC_NAME_MATCH', 'CNIC_MATCH', 'ADMIN_MANUAL'], required: true },
     verifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     verifiedAt: { type: Date, default: Date.now },
     reason: { type: String, default: '' },

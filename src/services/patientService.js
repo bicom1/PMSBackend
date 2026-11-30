@@ -67,8 +67,11 @@ async function analyzeIdentity({ departmentId, normalizedPhone, cnicHash, normal
       isDeleted: false,
     }), session)
     : [];
-  const exactMatch = cnicMatches.find((patient) => patient.normalizedName === normalizedName) || null;
-  const cnicNameConflict = cnicMatches.find((patient) => patient.normalizedName !== normalizedName) || null;
+  // Same CNIC = same patient. Prefer a name match when available; never block on name differences.
+  const exactMatch = cnicMatches.find((patient) => patient.normalizedName === normalizedName)
+    || cnicMatches[0]
+    || null;
+  const cnicNameConflict = null;
   const other = await withSession(Patient.findOne({
     department: { $ne: departmentId },
     cnicHash,
@@ -80,7 +83,8 @@ async function analyzeIdentity({ departmentId, normalizedPhone, cnicHash, normal
     phoneConflicts,
     crossDepartmentCandidate: other ? {
       patient: other,
-      canAutoLink: other.normalizedName === normalizedName && other.normalizedPhone === normalizedPhone,
+      // Same CNIC across Skin/Surgery is enough to treat as one person (name may differ).
+      canAutoLink: true,
     } : null,
   };
 }
@@ -217,19 +221,13 @@ export async function preparePatientForSubmission(payload, department, actor, se
     return { patient, created: false, analysis };
   }
 
-  // Returning patient in the same department: attach a new visit automatically (no correction reason).
+  // Returning patient in the same department (same CNIC): attach a new visit automatically.
+  // Name differences do not block submission — CNIC identifies the person.
   if (analysis.exactMatch) {
     const patient = await applyVisitProfile(analysis.exactMatch, payload, normalizedPhone, actor, session, req);
     return { patient, created: false, analysis };
   }
 
-  if (analysis.cnicNameConflict) {
-    const match = analysis.cnicNameConflict;
-    throw new ApiError(409, `Patient already exists: ${match.patientCode}. Confirm this is the same person to attach a new visit.`, {
-      code: 'CNIC_NAME_CONFLICT',
-      ...publicAnalysis(analysis, normalizedPhone),
-    });
-  }
   if (analysis.phoneConflicts.length && !payload.acknowledgePhoneConflict) {
     throw new ApiError(409, 'This phone number matches existing patients. A phone number can be shared by family members, so identity must be verified before a new patient is registered.', {
       code: 'PHONE_CONFLICT',
@@ -338,14 +336,13 @@ async function writeLink(skin, surgery, actor, session, req, method, reason) {
 }
 
 export async function maybeLinkFromRegistration(patient, analysis, payload, actor, session, req) {
-  // Same person (matching name + CNIC + phone) across Skin/Surgery is linked automatically.
-  if (!analysis.crossDepartmentCandidate?.canAutoLink) return null;
-  if (payload.confirmIdentityLink === false) return null;
-  const other = analysis.crossDepartmentCandidate.patient;
+  // Same CNIC across Skin/Surgery is always the same person — link even if the name differs.
+  const other = analysis.crossDepartmentCandidate?.patient;
+  if (!other) return null;
   if (patient.identity && other.identity && String(patient.identity) === String(other.identity)) return null;
   const skin = patient.departmentCode === 'SKIN' ? patient : other;
   const surgery = patient.departmentCode === 'SURGERY' ? patient : other;
-  return writeLink(skin, surgery, actor, session, req, 'CNIC_NAME_MATCH', 'Verified same name, CNIC, and phone during registration');
+  return writeLink(skin, surgery, actor, session, req, 'CNIC_MATCH', 'Same CNIC across departments during registration');
 }
 
 export async function linkPatients(input, actor, req) {
@@ -358,14 +355,14 @@ export async function linkPatients(input, actor, req) {
     if (!skin || !surgery) throw new ApiError(404, 'Patient not found');
     const cnicMatches = skin.cnicHash === surgery.cnicHash;
     const nameMatches = skin.normalizedName === surgery.normalizedName;
-    if ((!cnicMatches || !nameMatches) && actor.role !== ROLES.ADMIN) {
-      throw new ApiError(403, 'Only an administrator can link records when the CNIC or name differs');
+    if (!cnicMatches && actor.role !== ROLES.ADMIN) {
+      throw new ApiError(403, 'Only an administrator can link records when the CNIC differs');
     }
     if (!cnicMatches && !input.confirmCnicMismatch) {
       throw new ApiError(409, 'CNIC does not match. Confirm the manual link.');
     }
-    if ((input.reason || '').trim().length < 5 && (!cnicMatches || !nameMatches)) {
-      throw new ApiError(400, 'A reason is required when linking records that do not match exactly');
+    if ((input.reason || '').trim().length < 5 && !cnicMatches) {
+      throw new ApiError(400, 'A reason is required when linking records with different CNICs');
     }
     const identity = await writeLink(
       skin,
@@ -373,7 +370,7 @@ export async function linkPatients(input, actor, req) {
       actor,
       session,
       req,
-      cnicMatches && nameMatches ? 'CNIC_NAME_MATCH' : 'ADMIN_MANUAL',
+      cnicMatches ? (nameMatches ? 'CNIC_NAME_MATCH' : 'CNIC_MATCH') : 'ADMIN_MANUAL',
       input.reason || '',
     );
     return { identityId: identity._id, skinPatientCode: skin.patientCode, surgeryPatientCode: surgery.patientCode };
@@ -453,9 +450,8 @@ async function samePersonRecords(patients) {
 }
 
 function matchesSamePerson(left, right) {
+  // Same CNIC means the same person across departments, even when the name differs.
   return left.cnicHash === right.cnicHash
-    && left.normalizedName === right.normalizedName
-    && left.normalizedPhone === right.normalizedPhone
     && String(left._id) !== String(right._id);
 }
 
@@ -533,9 +529,7 @@ export async function getPatient(id, actor) {
       cnicHash: patient.cnicHash,
       departmentCode: otherCode,
     }).limit(10);
-    const other = candidates.find((item) => item.normalizedName === patient.normalizedName && item.normalizedPhone === patient.normalizedPhone)
-      || candidates.find((item) => item.normalizedName === patient.normalizedName)
-      || candidates[0];
+    const other = candidates[0];
     if (other) {
       linked = {
         patientCode: other.patientCode,

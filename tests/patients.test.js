@@ -60,21 +60,30 @@ describe('patient registration and identification', () => {
     expect(created.body.data.patient.patientCode).toBe('SKN-000002');
   });
 
-  it('requires verification when the CNIC matches and the name differs', async () => {
+  it('attaches when the CNIC matches even if the name differs', async () => {
     const first = await helpers.postIntake(app, manager, helpers.intakePayload(fx));
-    const blocked = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
+    const second = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
       patient: { fullName: 'Sara Khan' },
     }));
-    expect(blocked.status).toBe(409);
-    expect(blocked.body.errors.code).toBe('CNIC_NAME_CONFLICT');
-    const corrected = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
-      mode: 'attach',
-      existingPatientId: first.body.data.patient.id,
-      patient: { fullName: 'Sara Khan' },
+    expect(second.status).toBe(201);
+    expect(second.body.data.returningPatient).toBe(true);
+    expect(second.body.data.patient.patientCode).toBe('SKN-000001');
+    expect(second.body.data.patient.fullName).toBe('Sara Khan');
+    expect(first.body.data.patient.patientCode).toBe('SKN-000001');
+  });
+
+  it('links Skin and Surgery on the same CNIC even when the name differs', async () => {
+    const skin = await helpers.postIntake(app, manager, helpers.intakePayload(fx));
+    const surgery = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
+      departmentCode: 'SURGERY',
+      confirmIdentityLink: false,
+      patient: { fullName: 'Different Name' },
     }));
-    expect(corrected.status).toBe(201);
-    expect(corrected.body.data.patient.patientCode).toBe('SKN-000001');
-    expect(corrected.body.data.patient.fullName).toBe('Sara Khan');
+    expect(surgery.status).toBe(201);
+    expect(surgery.body.data.patient.patientCode).toBe('SRG-000001');
+    expect(skin.body.data.patient.patientCode).toBe('SKN-000001');
+    const detail = await request(app).get(`/api/patients/${surgery.body.data.patient.id}`).set('Authorization', `Bearer ${manager}`);
+    expect(detail.body.data.linked.patientCode).toBe('SKN-000001');
   });
 
   it('links a verified person across departments and keeps sequences separate', async () => {
