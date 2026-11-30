@@ -6,6 +6,7 @@ import { assertAssignedDoctor, getSubmissionForActor } from './accessService.js'
 import { writeAudit } from './auditService.js';
 import { AUDIT, ROLES } from '../constants/index.js';
 import { env } from '../config/env.js';
+import { clinicToday, isIsoDate } from '../utils/dates.js';
 
 const AUDIO_EXTENSIONS = new Set(['webm', 'wav', 'mp3', 'ogg', 'm4a', 'mp4', 'aac']);
 
@@ -35,6 +36,7 @@ function present(recording, actor) {
     mimeType: recording.mimeType,
     size: recording.size,
     durationMs: recording.durationMs,
+    recordedOn: recording.recordedOn || (recording.createdAt ? clinicToday(undefined, new Date(recording.createdAt)) : ''),
     transcript: recording.transcript,
     transcriptDraft: recording.transcriptDraft,
     transcriptionProvider: recording.transcriptionProvider,
@@ -52,7 +54,7 @@ function present(recording, actor) {
 export async function listVoiceRecordings(submissionId, actor) {
   const submission = await getSubmissionForActor(actor, submissionId);
   if (actor.role === ROLES.CLINIC_MANAGER) return [];
-  const items = await VoiceRecording.find({ submission: submission._id, isDeleted: false }).sort({ createdAt: -1 });
+  const items = await VoiceRecording.find({ submission: submission._id, isDeleted: false }).sort({ recordedOn: -1, createdAt: -1 });
   return items.map((item) => present(item, actor));
 }
 
@@ -68,6 +70,7 @@ export async function createVoiceRecording(submissionId, input, actor, req) {
     });
     if (existing) return present(existing, actor);
   }
+  const recordedOn = isIsoDate(input.recordedOn) ? input.recordedOn : clinicToday();
   const recording = await VoiceRecording.create({
     submission: submission._id,
     patient: submission.patient,
@@ -82,6 +85,7 @@ export async function createVoiceRecording(submissionId, input, actor, req) {
     transcriptionProvider: input.transcriptionProvider || '',
     clientSessionId: input.clientSessionId || '',
     durationMs: input.durationMs || 0,
+    recordedOn,
     lastAutosavedAt: new Date(),
   });
   await writeAudit({
@@ -105,6 +109,8 @@ export async function updateVoiceRecording(id, input, actor, req) {
   }
   if (input.status) recording.status = input.status;
   if (input.durationMs != null) recording.durationMs = Math.max(0, Number(input.durationMs) || 0);
+  if (isIsoDate(input.recordedOn)) recording.recordedOn = input.recordedOn;
+  if (!recording.recordedOn) recording.recordedOn = clinicToday(undefined, recording.createdAt || new Date());
   if (input.transcriptDraft != null) recording.transcriptDraft = String(input.transcriptDraft);
   if (input.transcript != null) recording.transcript = String(input.transcript);
   if (input.transcriptionProvider != null) recording.transcriptionProvider = String(input.transcriptionProvider);

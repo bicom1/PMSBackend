@@ -9,7 +9,7 @@ import { presentUser } from '../utils/presenters.js';
 import { writeAudit } from './auditService.js';
 import { AUDIT, ROLES } from '../constants/index.js';
 
-const COOKIE = 'cpms_refresh';
+export const COOKIE = 'cpms_refresh';
 export const BCRYPT_ROUNDS = process.env.NODE_ENV === 'test' ? 4 : 12;
 
 async function viewUser(user) {
@@ -53,6 +53,7 @@ async function issueTokens(user) {
   const accessToken = signAccess(user);
   const refreshToken = signRefresh(user);
   const decoded = jwt.decode(refreshToken);
+  if (!Array.isArray(user.refreshTokens)) user.refreshTokens = [];
   user.refreshTokens.push({
     tokenHash: sha256(refreshToken),
     expiresAt: new Date(decoded.exp * 1000),
@@ -81,14 +82,20 @@ export async function signup() {
 
 export async function login({ email, password }, req, res) {
   const identifier = String(email || '').trim().toLowerCase();
+  if (!identifier || !password) throw new ApiError(400, 'Email and password are required');
   const user = await User.findOne(identifier.includes('@') ? { email: identifier } : { username: identifier }).select('+passwordHash +refreshTokens');
-  if (!user) throw new ApiError(401, 'Invalid email or password');
+  if (!user || !user.passwordHash) throw new ApiError(401, 'Invalid email or password');
   if (user.lockUntil && user.lockUntil > new Date()) {
     throw new ApiError(423, 'Account is temporarily locked. Try again later.');
   }
-  const matches = await bcrypt.compare(password, user.passwordHash);
+  let matches = false;
+  try {
+    matches = await bcrypt.compare(String(password), user.passwordHash);
+  } catch {
+    throw new ApiError(401, 'Invalid email or password');
+  }
   if (!matches) {
-    user.failedLoginAttempts += 1;
+    user.failedLoginAttempts = (user.failedLoginAttempts || 0) + 1;
     if (user.failedLoginAttempts >= 5) {
       user.lockUntil = new Date(Date.now() + 15 * 60 * 1000);
       user.failedLoginAttempts = 0;
@@ -99,6 +106,7 @@ export async function login({ email, password }, req, res) {
   if (!user.isActive) throw new ApiError(403, 'Account is inactive');
   user.failedLoginAttempts = 0;
   user.lockUntil = null;
+  if (!Array.isArray(user.refreshTokens)) user.refreshTokens = [];
   const tokens = await issueTokens(user);
   await user.save();
   setRefreshCookie(res, tokens.refreshToken);
@@ -116,6 +124,7 @@ export async function refreshSession(token, res) {
   if (payload.type !== 'refresh') throw new ApiError(401, 'Session expired');
   const user = await User.findById(payload.sub).select('+refreshTokens');
   if (!user || !user.isActive) throw new ApiError(401, 'Session expired');
+  if (!Array.isArray(user.refreshTokens)) user.refreshTokens = [];
   const tokenHash = sha256(token);
   const existing = user.refreshTokens.find((item) => item.tokenHash === tokenHash);
   if (!existing || existing.revokedAt) {
@@ -156,7 +165,13 @@ export async function changePassword(actor, { currentPassword, newPassword }, re
     throw new ApiError(403, 'Only an administrator can change passwords');
   }
   const user = await User.findById(actor._id).select('+passwordHash +refreshTokens');
-  const matches = await bcrypt.compare(currentPassword, user.passwordHash);
+  if (!user?.passwordHash) throw new ApiError(404, 'Account not found');
+  let matches = false;
+  try {
+    matches = await bcrypt.compare(String(currentPassword || ''), user.passwordHash);
+  } catch {
+    throw new ApiError(400, 'Current password is incorrect');
+  }
   if (!matches) throw new ApiError(400, 'Current password is incorrect');
   user.passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
   user.refreshTokens = [];
@@ -170,5 +185,3 @@ export async function changePassword(actor, { currentPassword, newPassword }, re
     req,
   });
 }
-
-export { COOKIE };

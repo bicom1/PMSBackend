@@ -29,6 +29,7 @@ const schema = new mongoose.Schema(
     storageKey: { type: String, default: '' },
     size: { type: Number, default: 0 },
     durationMs: { type: Number, default: 0 },
+    recordedOn: { type: String, default: '' },
     transcript: { type: String, default: '' },
     transcriptDraft: { type: String, default: '' },
     transcriptionProvider: { type: String, default: '' },
@@ -42,6 +43,7 @@ const schema = new mongoose.Schema(
 );
 
 schema.index({ submission: 1, doctor: 1, createdAt: -1 });
+schema.index({ submission: 1, recordedOn: -1, createdAt: -1 });
 schema.index({ clientSessionId: 1 });
 
 export const VoiceRecording = mongoose.models.VoiceRecording || mongoose.model('VoiceRecording', schema);

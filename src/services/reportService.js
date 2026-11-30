@@ -105,12 +105,27 @@ export async function listReport(query, actor) {
 export async function getAnalytics(query, actor) {
   assertReportAccess(actor);
   const filter = await buildSubmissionFilter(query, actor);
+  const minPatients = Number(query.minPatients) > 0 ? Number(query.minPatients) : 0;
   const [perDay, perDoctor, perProcedure, conversion, doctorStats, departmentPatients] = await Promise.all([
     Submission.aggregate([{ $match: filter }, { $group: { _id: '$formDate', count: { $sum: 1 } } }, { $sort: { _id: 1 } }]),
     Submission.aggregate([{ $match: filter }, { $group: { _id: '$doctorName', booked: { $sum: { $cond: [{ $eq: ['$bookingStatus', 'BOOKED'] }, 1, 0] } }, notBooked: { $sum: { $cond: [{ $eq: ['$bookingStatus', 'NOT_BOOKED'] }, 1, 0] } } } }, { $sort: { booked: -1 } }]),
     Submission.aggregate([{ $match: filter }, { $group: { _id: { department: '$departmentCode', procedure: '$procedureName' }, count: { $sum: 1 } } }, { $sort: { count: -1 } }]),
     Submission.aggregate([{ $match: filter }, { $group: { _id: '$bookingStatus', count: { $sum: 1 } } }]),
-    Submission.aggregate([{ $match: filter }, { $group: { _id: '$doctorName', patients: { $sum: 1 }, booked: { $sum: { $cond: [{ $eq: ['$bookingStatus', 'BOOKED'] }, 1, 0] } }, pending: { $sum: { $cond: [{ $and: [{ $eq: ['$bookingStatus', 'BOOKED'] }, { $eq: ['$consultationStatus', 'PENDING'] }] }, 1, 0] } }, completed: { $sum: { $cond: [{ $eq: ['$consultationStatus', 'COMPLETED'] }, 1, 0] } } } }]),
+    Submission.aggregate([
+      { $match: filter },
+      {
+        $group: {
+          _id: { doctor: '$doctorName', department: '$departmentCode', doctorId: '$doctor' },
+          registrations: { $sum: 1 },
+          booked: { $sum: { $cond: [{ $eq: ['$bookingStatus', 'BOOKED'] }, 1, 0] } },
+          notBooked: { $sum: { $cond: [{ $eq: ['$bookingStatus', 'NOT_BOOKED'] }, 1, 0] } },
+          pending: { $sum: { $cond: [{ $eq: ['$consultationStatus', 'PENDING'] }, 1, 0] } },
+          completed: { $sum: { $cond: [{ $eq: ['$consultationStatus', 'COMPLETED'] }, 1, 0] } },
+        },
+      },
+      ...(minPatients ? [{ $match: { registrations: { $gte: minPatients } } }] : []),
+      { $sort: { registrations: -1 } },
+    ]),
     Patient.aggregate([{ $match: { isDeleted: false } }, { $group: { _id: '$departmentCode', patients: { $sum: 1 } } }]),
   ]);
   const booked = conversion.find((item) => item._id === 'BOOKED')?.count || 0;
@@ -118,11 +133,23 @@ export async function getAnalytics(query, actor) {
   const total = booked + notBooked;
   return {
     submissionsPerDay: perDay.map((item) => ({ date: item._id, count: item.count })),
-    bookingsPerDoctor: perDoctor.map((item) => ({ doctor: item._id, booked: item.booked, notBooked: item.notBooked })),
-    proceduresPerDepartment: perProcedure.map((item) => ({ department: item._id.department, procedure: item._id.procedure, count: item.count })),
+    bookingsPerDoctor: perDoctor.map((item) => ({ doctor: item._id || 'Unassigned', booked: item.booked, notBooked: item.notBooked })),
+    proceduresPerDepartment: perProcedure.map((item) => ({ department: item._id.department, procedure: item._id.procedure || 'Unassigned', count: item.count })),
     conversion: { booked, notBooked, rate: total ? Math.round((booked / total) * 1000) / 10 : 0 },
     departmentPatients: departmentPatients.map((item) => ({ department: item._id, patients: item.patients })),
-    doctorStats: doctorStats.map((item) => ({ doctor: item._id, patients: item.patients, booked: item.booked, pending: item.pending, completed: item.completed })),
+    doctorStats: doctorStats.map((item) => ({
+      doctor: item._id.doctor || 'Unassigned',
+      doctorId: item._id.doctorId || null,
+      department: item._id.department,
+      patients: item.registrations,
+      registrations: item.registrations,
+      booked: item.booked,
+      notBooked: item.notBooked,
+      pending: item.pending,
+      completed: item.completed,
+      bookingRate: item.registrations ? Math.round((item.booked / item.registrations) * 1000) / 10 : 0,
+      completionRate: item.registrations ? Math.round((item.completed / item.registrations) * 1000) / 10 : 0,
+    })),
   };
 }
 

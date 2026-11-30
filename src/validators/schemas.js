@@ -276,6 +276,7 @@ export const submissionListSchema = requestSchema({
     dateTo: z.string().optional(),
     consultationStatus: z.enum(['PENDING', 'COMPLETED']).optional(),
     remarkCategory: z.string().max(80).optional(),
+    minPatients: z.coerce.number().int().min(1).max(10000).optional(),
     action: z.string().max(80).optional(),
     entityType: z.string().max(80).optional(),
     userId: objectId.optional(),
@@ -343,6 +344,7 @@ export const voiceCreateSchema = requestSchema({
     transcriptDraft: z.string().max(100000).optional(),
     transcriptionProvider: z.string().trim().max(80).optional(),
     durationMs: z.number().int().min(0).max(24 * 60 * 60 * 1000).optional(),
+    recordedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   }).strict(),
 });
 
@@ -351,6 +353,7 @@ export const voiceUpdateSchema = requestSchema({
   body: z.object({
     status: z.enum(['recording', 'paused', 'uploading', 'ready', 'failed']).optional(),
     durationMs: z.number().int().min(0).max(24 * 60 * 60 * 1000).optional(),
+    recordedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     transcriptDraft: z.string().max(100000).optional(),
     transcript: z.string().max(100000).optional(),
     transcriptionProvider: z.string().trim().max(80).optional(),
