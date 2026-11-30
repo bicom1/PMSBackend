@@ -248,8 +248,7 @@ function capabilitiesFor(actor, submission) {
   return {
     canBook: actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER,
     canReassign: actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER,
-    canChangeDoctor: actor.role === ROLES.ADMIN
-      || (actor.role === ROLES.CLINIC_MANAGER && submission.bookingStatus !== BOOKING_STATUS.BOOKED),
+    canChangeDoctor: actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER,
     canUpload: actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER,
     canEditOperational: actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER,
     canViewClinical: actor.role !== ROLES.CLINIC_MANAGER,
@@ -662,9 +661,6 @@ export async function updateBooking(id, input, actor, req) {
 export async function reassignDoctor(id, input, actor, req) {
   const submission = await Submission.findOne({ _id: id, isDeleted: false });
   if (!submission) throw new ApiError(404, 'Submission not found');
-  if (actor.role === ROLES.CLINIC_MANAGER && submission.bookingStatus === BOOKING_STATUS.BOOKED) {
-    throw new ApiError(400, 'A doctor can only be reassigned before booking');
-  }
   if (![ROLES.ADMIN, ROLES.CLINIC_MANAGER].includes(actor.role)) {
     throw new ApiError(403, 'You do not have permission to reassign the doctor');
   }
@@ -706,11 +702,6 @@ export async function updateVisitDetails(id, input, actor, req) {
   }
   const submission = await Submission.findOne({ _id: id, isDeleted: false });
   if (!submission) throw new ApiError(404, 'Submission not found');
-  if (actor.role === ROLES.CLINIC_MANAGER && submission.bookingStatus === BOOKING_STATUS.BOOKED && input.doctorId
-    && String(input.doctorId) !== String(submission.doctor || '')) {
-    throw new ApiError(400, 'A doctor can only be reassigned before booking');
-  }
-
   const previous = {
     doctorId: submission.doctor,
     doctorName: submission.doctorName,

@@ -65,15 +65,19 @@ describe('booking, doctor access, clinical records, and documents', () => {
     expect(stillVisible.status).toBe(200);
   });
 
-  it('logs doctor reassignment and blocks it after booking for a manager', async () => {
+  it('lets clinic managers assign and reassign doctors before and after booking', async () => {
     const created = await helpers.postIntake(app, manager, helpers.intakePayload(fx));
     const id = created.body.data.submission.id;
     const moved = await request(app).patch(`/api/submissions/${id}/doctor`).set('Authorization', `Bearer ${manager}`).send({ doctorId: fx.users.bothDoctor._id, reason: 'Schedule change' });
     expect(moved.status).toBe(200);
     expect(moved.body.data.doctorName).toBe('Both Doctor');
     await request(app).patch(`/api/submissions/${id}/booking`).set('Authorization', `Bearer ${manager}`).send({ status: 'BOOKED' });
-    const blocked = await request(app).patch(`/api/submissions/${id}/doctor`).set('Authorization', `Bearer ${manager}`).send({ doctorId: fx.users.skinDoctor._id, reason: 'Too late' });
-    expect(blocked.status).toBe(400);
+    const reassigned = await request(app).patch(`/api/submissions/${id}/doctor`).set('Authorization', `Bearer ${manager}`).send({ doctorId: fx.users.skinDoctor._id, reason: 'Cover change' });
+    expect(reassigned.status).toBe(200);
+    expect(reassigned.body.data.doctorName).toBe('Skin Doctor');
+    const viaVisit = await request(app).patch(`/api/submissions/${id}/visit`).set('Authorization', `Bearer ${manager}`).send({ doctorId: fx.users.bothDoctor._id });
+    expect(viaVisit.status).toBe(200);
+    expect(viaVisit.body.data.doctorName).toBe('Both Doctor');
     const audit = await AuditLog.findOne({ action: 'DOCTOR_REASSIGNED' });
     expect(audit).toBeTruthy();
     expect(JSON.stringify(audit)).not.toMatch(/42101/);
