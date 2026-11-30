@@ -251,8 +251,8 @@ function capabilitiesFor(actor, submission) {
     canChangeDoctor: actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER,
     canUpload: actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER,
     canEditOperational: actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER,
-    canEditSurgeryDetails: (actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER)
-      && submission.departmentCode === 'SURGERY',
+    canEditSurgeryDetails: [ROLES.ADMIN, ROLES.CLINIC_MANAGER].includes(actor.role)
+      && String(submission.departmentCode || '').toUpperCase() === 'SURGERY',
     canViewClinical: actor.role !== ROLES.CLINIC_MANAGER,
     canViewClinicalRemarks: [ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.DOCTOR].includes(actor.role),
     canEditClinical: assignedDoctor,
