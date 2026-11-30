@@ -681,9 +681,12 @@ export async function reassignDoctor(id, input, actor, req) {
   submission.doctor = doctor._id;
   submission.doctorName = doctor.fullName;
   await submission.save();
-  if (submission.bookingStatus === BOOKING_STATUS.BOOKED) {
-    await notifyDoctorOfPatient({ doctor, submission, assignedBy: actor.fullName, reason: 'reassigned' });
-  }
+  await notifyDoctorOfPatient({
+    doctor,
+    submission,
+    assignedBy: actor.fullName,
+    reason: previous.doctorId ? 'reassigned' : 'assigned',
+  });
   await writeAudit({
     actor,
     action: AUDIT.DOCTOR_REASSIGNED,
@@ -765,9 +768,12 @@ export async function updateVisitDetails(id, input, actor, req) {
       });
       submission.doctor = doctor._id;
       submission.doctorName = doctor.fullName;
-      if (submission.bookingStatus === BOOKING_STATUS.BOOKED) {
-        await notifyDoctorOfPatient({ doctor, submission, assignedBy: actor.fullName, reason: 'reassigned' });
-      }
+      await notifyDoctorOfPatient({
+        doctor,
+        submission,
+        assignedBy: actor.fullName,
+        reason: previous.doctorId ? 'reassigned' : 'assigned',
+      });
     }
   }
 
