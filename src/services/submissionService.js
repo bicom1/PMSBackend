@@ -254,6 +254,7 @@ function capabilitiesFor(actor, submission) {
     canViewClinical: actor.role !== ROLES.CLINIC_MANAGER,
     canViewClinicalRemarks: [ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.DOCTOR].includes(actor.role),
     canEditClinical: assignedDoctor,
+    canUpdateConsultation: assignedDoctor || actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER,
   };
 }
 
@@ -846,8 +847,15 @@ export async function updateOperationalRemark(id, text, actor, req) {
 
 export async function updateConsultation(id, status, actor, req) {
   const submission = await getSubmissionForActor(actor, id);
-  if (actor.role !== ROLES.DOCTOR || !submission.doctor || String(submission.doctor) !== String(actor._id)) {
-    throw new ApiError(403, 'Only the assigned doctor can update consultation status');
+  const assignedDoctor = actor.role === ROLES.DOCTOR
+    && submission.doctor
+    && String(submission.doctor) === String(actor._id);
+  const staff = actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER;
+  if (!assignedDoctor && !staff) {
+    throw new ApiError(403, 'Only the assigned doctor, clinic manager, or admin can update consultation status');
+  }
+  if (![CONSULTATION_STATUS.PENDING, CONSULTATION_STATUS.COMPLETED].includes(status)) {
+    throw new ApiError(400, 'Consultation status must be PENDING or COMPLETED');
   }
   const previous = submission.consultationStatus;
   submission.consultationStatus = status;

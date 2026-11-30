@@ -65,6 +65,20 @@ describe('booking, doctor access, clinical records, and documents', () => {
     expect(stillVisible.status).toBe(200);
   });
 
+  it('lets clinic managers mark consultation complete so status shows completed', async () => {
+    const created = await helpers.postIntake(app, manager, helpers.intakePayload(fx));
+    const id = created.body.data.submission.id;
+    expect(created.body.data.submission.consultationStatus).toBe('PENDING');
+    const byManager = await request(app).patch(`/api/submissions/${id}/consultation`).set('Authorization', `Bearer ${manager}`).send({ status: 'COMPLETED' });
+    expect(byManager.status).toBe(200);
+    expect(byManager.body.data.consultationStatus).toBe('COMPLETED');
+    const detail = await request(app).get(`/api/submissions/${id}`).set('Authorization', `Bearer ${manager}`);
+    expect(detail.body.data.submission.consultationStatus).toBe('COMPLETED');
+    expect(detail.body.data.capabilities.canUpdateConsultation).toBe(true);
+    const reopen = await request(app).patch(`/api/submissions/${id}/consultation`).set('Authorization', `Bearer ${manager}`).send({ status: 'PENDING' });
+    expect(reopen.body.data.consultationStatus).toBe('PENDING');
+  });
+
   it('lets clinic managers assign and reassign doctors before and after booking', async () => {
     const created = await helpers.postIntake(app, manager, helpers.intakePayload(fx));
     const id = created.body.data.submission.id;
