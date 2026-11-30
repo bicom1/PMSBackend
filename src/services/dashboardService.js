@@ -7,12 +7,15 @@ import { getAnalytics } from './reportService.js';
 import { ApiError } from '../utils/ApiError.js';
 import { BOOKING_STATUS, CONSULTATION_STATUS, ROLES } from '../constants/index.js';
 import { listNotifications } from './notificationService.js';
-import { applyUnread, openedIdSet } from './recordViewService.js';
+import { applyUnread, openedIdSet, staffReviewedIdSet } from './recordViewService.js';
 
 async function recentWithUnread(recent, actor) {
   const presented = recent.map(presentSubmission);
-  const opened = await openedIdSet(actor._id, 'SUBMISSION', presented.map((item) => item.id));
-  return applyUnread(presented, opened);
+  const ids = presented.map((item) => item.id);
+  if ([ROLES.ADMIN, ROLES.CLINIC_MANAGER].includes(actor.role)) {
+    return applyUnread(presented, await staffReviewedIdSet(ids));
+  }
+  return applyUnread(presented, await openedIdSet(actor._id, 'SUBMISSION', ids));
 }
 
 async function departmentBreakdown() {

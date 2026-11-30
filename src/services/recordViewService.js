@@ -1,5 +1,6 @@
 import { RecordView } from '../models/RecordView.js';
 import { Submission } from '../models/Submission.js';
+import { ROLES } from '../constants/index.js';
 
 export async function markRecordOpened(userId, recordType, recordId) {
   if (!userId || !recordId) return;
@@ -8,6 +9,22 @@ export async function markRecordOpened(userId, recordType, recordId) {
     { $set: { openedAt: new Date() } },
     { upsert: true },
   );
+}
+
+const staffUnreadFilter = {
+  $or: [{ staffReviewedAt: null }, { staffReviewedAt: { $exists: false } }],
+};
+
+export async function markSubmissionOpened(actor, submissionId) {
+  if (!actor?._id || !submissionId) return;
+  await markRecordOpened(actor._id, 'SUBMISSION', submissionId);
+  // One open by admin OR clinic manager counts as reviewed for both roles.
+  if ([ROLES.ADMIN, ROLES.CLINIC_MANAGER].includes(actor.role)) {
+    await Submission.updateOne(
+      { _id: submissionId, ...staffUnreadFilter },
+      { $set: { staffReviewedAt: new Date(), staffReviewedBy: actor._id } },
+    );
+  }
 }
 
 export async function openedIdSet(userId, recordType, ids) {
@@ -20,6 +37,15 @@ export async function openedIdSet(userId, recordType, ids) {
   return new Set(opened.map((item) => String(item.record)));
 }
 
+export async function staffReviewedIdSet(ids) {
+  if (!ids.length) return new Set();
+  const reviewed = await Submission.find({
+    _id: { $in: ids },
+    staffReviewedAt: { $ne: null },
+  }).select('_id').lean();
+  return new Set(reviewed.map((item) => String(item._id)));
+}
+
 export function applyUnread(items, opened, idField = 'id') {
   return items.map((item) => ({
     ...item,
@@ -27,11 +53,10 @@ export function applyUnread(items, opened, idField = 'id') {
   }));
 }
 
-export async function listUnreadSubmissions(actor) {
-  const openedIds = await RecordView.find({ user: actor._id, recordType: 'SUBMISSION' }).distinct('record');
-  const filter = { isDeleted: false, _id: { $nin: openedIds } };
+export async function listUnreadSubmissions(_actor) {
+  const filter = { isDeleted: false, ...staffUnreadFilter };
   const [items, unread] = await Promise.all([
-    Submission.find(filter).sort({ createdAt: -1 }).limit(20).select('patientCode patientName departmentCode createdAt').lean(),
+    Submission.find(filter).sort({ createdAt: -1 }).limit(50).select('patientCode patientName departmentCode createdAt staffReviewedAt').lean(),
     Submission.countDocuments(filter),
   ]);
   return {
@@ -43,7 +68,7 @@ export async function listUnreadSubmissions(actor) {
       patientName: item.patientName,
       departmentCode: item.departmentCode,
       title: 'Unread record',
-      message: `${item.patientName} (${item.patientCode}) has not been opened.`,
+      message: `${item.patientName} (${item.patientCode}) has not been opened by admin or clinic manager yet.`,
       readAt: null,
       createdAt: item.createdAt,
     })),

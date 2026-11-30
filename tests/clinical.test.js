@@ -162,6 +162,31 @@ describe('booking, doctor access, clinical records, and documents', () => {
     expect(deletion).toBeTruthy();
   });
 
+  it('marks a form reviewed for both admin and clinic manager after either opens it once', async () => {
+    const created = await helpers.postIntake(app, manager, helpers.intakePayload(fx));
+    const id = created.body.data.submission.id;
+    const admin = await helpers.tokenFor(app, 'admin');
+    const beforeManager = await request(app).get('/api/inbox').set('Authorization', `Bearer ${manager}`);
+    const beforeAdmin = await request(app).get('/api/inbox').set('Authorization', `Bearer ${admin}`);
+    expect(beforeManager.body.data.unread).toBeGreaterThan(0);
+    expect(beforeAdmin.body.data.unread).toBeGreaterThan(0);
+    expect(beforeManager.body.data.items.some((item) => String(item.submissionId) === String(id))).toBe(true);
+    expect(beforeAdmin.body.data.items.some((item) => String(item.submissionId) === String(id))).toBe(true);
+
+    const openedByManager = await request(app).get(`/api/submissions/${id}`).set('Authorization', `Bearer ${manager}`);
+    expect(openedByManager.status).toBe(200);
+
+    const afterManager = await request(app).get('/api/inbox').set('Authorization', `Bearer ${manager}`);
+    const afterAdmin = await request(app).get('/api/inbox').set('Authorization', `Bearer ${admin}`);
+    expect(afterManager.body.data.items.some((item) => String(item.submissionId) === String(id))).toBe(false);
+    expect(afterAdmin.body.data.items.some((item) => String(item.submissionId) === String(id))).toBe(false);
+
+    const listAdmin = await request(app).get('/api/submissions').set('Authorization', `Bearer ${admin}`);
+    const listManager = await request(app).get('/api/submissions').set('Authorization', `Bearer ${manager}`);
+    expect(listAdmin.body.items.find((item) => String(item.id) === String(id))?.unread).toBe(false);
+    expect(listManager.body.items.find((item) => String(item.id) === String(id))?.unread).toBe(false);
+  });
+
   it('downloads both appointments for admin and clinic manager without giving the manager clinical notes', async () => {
     const skin = await helpers.postIntake(app, manager, helpers.intakePayload(fx));
     const surgery = await helpers.postIntake(app, manager, helpers.intakePayload(fx, { departmentCode: 'SURGERY', confirmIdentityLink: true }));

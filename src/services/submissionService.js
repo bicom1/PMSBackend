@@ -23,10 +23,11 @@ import { assertCanAccessPatient, getSubmissionForActor } from './accessService.j
 import { loadPrescriptions, loadRemarks } from './clinicalService.js';
 import { writeAudit } from './auditService.js';
 import { markSubmissionNotificationsRead, notifyDoctorOfPatient } from './notificationService.js';
-import { applyUnread, markRecordOpened, openedIdSet } from './recordViewService.js';
+import { applyUnread, markSubmissionOpened, openedIdSet, staffReviewedIdSet } from './recordViewService.js';
 import { listVoiceRecordings } from './voiceService.js';
 import PDFDocument from 'pdfkit';
 import { AUDIT, BOOKING_STATUS, CONSULTATION_STATUS, ROLES, SURGERY_SELECTS } from '../constants/index.js';
+import { formatHeight } from '../utils/height.js';
 
 function escapeRegex(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -246,10 +247,13 @@ function capabilitiesFor(actor, submission) {
     && String(submission.doctor) === String(actor._id);
   return {
     canBook: actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER,
-    canReassign: actor.role === ROLES.ADMIN || (actor.role === ROLES.CLINIC_MANAGER && submission.bookingStatus === BOOKING_STATUS.NOT_BOOKED),
+    canReassign: actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER,
+    canChangeDoctor: actor.role === ROLES.ADMIN
+      || (actor.role === ROLES.CLINIC_MANAGER && submission.bookingStatus !== BOOKING_STATUS.BOOKED),
     canUpload: actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER,
     canEditOperational: actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER,
     canViewClinical: actor.role !== ROLES.CLINIC_MANAGER,
+    canViewClinicalRemarks: [ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.DOCTOR].includes(actor.role),
     canEditClinical: assignedDoctor,
   };
 }
@@ -356,10 +360,10 @@ export async function getSubmissionDetail(id, actor) {
     }).sort({ createdAt: -1 }).lean(),
     includeClinical ? loadPrescriptions([submission._id], actor, submission) : [],
     includeClinical ? loadRemarks([submission._id], actor, submission) : [],
-    includeClinical ? listVoiceRecordings(submission._id, actor) : [],
+    listVoiceRecordings(submission._id, actor),
     historyFor(patient, submission, actor),
   ]);
-  await markRecordOpened(actor._id, 'SUBMISSION', submission._id);
+  await markSubmissionOpened(actor, submission._id);
   await markSubmissionNotificationsRead(actor, submission._id);
   return {
     submission: presentSubmission(submission),
@@ -495,7 +499,7 @@ function renderHistoryPdf({ patient, history, includeClinical, documentsBySubmis
         detailLine([['Booking', prettyStatus(item.bookingStatus)], ['Consultation', prettyStatus(item.consultationStatus)]]);
         detailLine([
           ['Weight', item.weightKg ? `${item.weightKg} kg` : ''],
-          ['Height', item.heightCm ? `${item.heightCm} in` : ''],
+          ['Height', item.heightCm ? formatHeight(item.heightCm) : ''],
           ['Age at visit', item.ageAtSubmission],
         ]);
         detailLine([['Referred by', item.referredByOther || item.referredByLabel]]);
@@ -572,7 +576,12 @@ export async function exportMedicalHistory(actor, { submissionId, patientId } = 
 
 async function withUnreadSubmissions(items, actor) {
   const presented = items.map(presentSubmission);
-  const opened = await openedIdSet(actor._id, 'SUBMISSION', presented.map((item) => item.id));
+  const ids = presented.map((item) => item.id);
+  if ([ROLES.ADMIN, ROLES.CLINIC_MANAGER].includes(actor.role)) {
+    const opened = await staffReviewedIdSet(ids);
+    return applyUnread(presented, opened);
+  }
+  const opened = await openedIdSet(actor._id, 'SUBMISSION', ids);
   return applyUnread(presented, opened);
 }
 
@@ -686,6 +695,124 @@ export async function reassignDoctor(id, input, actor, req) {
     entityId: submission._id,
     previousValue: previous,
     newValue: { doctorName: doctor.fullName, reason: input.reason || '' },
+    req,
+  });
+  return presentSubmission(submission);
+}
+
+export async function updateVisitDetails(id, input, actor, req) {
+  if (![ROLES.ADMIN, ROLES.CLINIC_MANAGER].includes(actor.role)) {
+    throw new ApiError(403, 'You do not have permission to update visit details');
+  }
+  const submission = await Submission.findOne({ _id: id, isDeleted: false });
+  if (!submission) throw new ApiError(404, 'Submission not found');
+  if (actor.role === ROLES.CLINIC_MANAGER && submission.bookingStatus === BOOKING_STATUS.BOOKED && input.doctorId
+    && String(input.doctorId) !== String(submission.doctor || '')) {
+    throw new ApiError(400, 'A doctor can only be reassigned before booking');
+  }
+
+  const previous = {
+    doctorId: submission.doctor,
+    doctorName: submission.doctorName,
+    procedureId: submission.procedure,
+    procedureName: submission.procedureName,
+    referredBy: submission.referredBy,
+    referredByOther: submission.referredByOther,
+    formDate: submission.formDate,
+  };
+
+  if (Object.prototype.hasOwnProperty.call(input, 'procedureId')) {
+    const procedureId = input.procedureId || null;
+    if (!procedureId) {
+      submission.procedure = null;
+      submission.procedureName = '';
+    } else {
+      const procedure = await Procedure.findOne({ _id: procedureId, department: submission.department, isActive: true });
+      if (!procedure) throw new ApiError(400, 'Procedure is not valid for this department');
+      submission.procedure = procedure._id;
+      submission.procedureName = procedure.name;
+    }
+  }
+
+  if (Object.prototype.hasOwnProperty.call(input, 'doctorId')) {
+    const doctorId = input.doctorId || null;
+    if (!doctorId) {
+      if (submission.bookingStatus === BOOKING_STATUS.BOOKED) {
+        throw new ApiError(400, 'Assign a doctor before marking the visit as booked');
+      }
+      if (submission.doctor) {
+        submission.doctorHistory.push({
+          fromDoctor: submission.doctor,
+          fromDoctorName: submission.doctorName,
+          toDoctor: null,
+          toDoctorName: '',
+          at: new Date(),
+          by: actor._id,
+          byName: actor.fullName,
+          reason: 'Cleared from visit details',
+        });
+      }
+      submission.doctor = null;
+      submission.doctorName = '';
+    } else if (String(doctorId) !== String(submission.doctor || '')) {
+      const doctor = await User.findOne({
+        _id: doctorId,
+        role: ROLES.DOCTOR,
+        isActive: true,
+        departments: submission.department,
+      });
+      if (!doctor) throw new ApiError(400, 'Doctor is not assigned to this department');
+      submission.doctorHistory.push({
+        fromDoctor: submission.doctor,
+        fromDoctorName: submission.doctorName,
+        toDoctor: doctor._id,
+        toDoctorName: doctor.fullName,
+        at: new Date(),
+        by: actor._id,
+        byName: actor.fullName,
+        reason: input.reason || 'Updated from visit details',
+      });
+      submission.doctor = doctor._id;
+      submission.doctorName = doctor.fullName;
+      if (submission.bookingStatus === BOOKING_STATUS.BOOKED) {
+        await notifyDoctorOfPatient({ doctor, submission, assignedBy: actor.fullName, reason: 'reassigned' });
+      }
+    }
+  }
+
+  if (Object.prototype.hasOwnProperty.call(input, 'referredBy') || Object.prototype.hasOwnProperty.call(input, 'referredByOther')) {
+    const referral = input.referredBy
+      ? await assertChoice('REFERRAL_SOURCE', input.referredBy, 'Referral source')
+      : { value: '', label: '', allowOther: false };
+    if (referral.allowOther && !String(input.referredByOther || '').trim()) {
+      throw new ApiError(400, 'Specify the other referral source');
+    }
+    submission.referredBy = referral.value || '';
+    submission.referredByLabel = referral.label || '';
+    submission.referredByOther = String(input.referredByOther || '').trim();
+  }
+
+  if (Object.prototype.hasOwnProperty.call(input, 'formDate')) {
+    const formDate = input.formDate || clinicToday();
+    if (!isIsoDate(formDate) || formDate > clinicToday()) {
+      throw new ApiError(400, 'Form date cannot be in the future');
+    }
+    submission.formDate = formDate;
+  }
+
+  await submission.save();
+  await writeAudit({
+    actor,
+    action: AUDIT.VISIT_DETAILS_UPDATED,
+    entityType: 'Submission',
+    entityId: submission._id,
+    previousValue: previous,
+    newValue: {
+      doctorName: submission.doctorName,
+      procedureName: submission.procedureName,
+      referredBy: submission.referredBy,
+      formDate: submission.formDate,
+    },
     req,
   });
   return presentSubmission(submission);

@@ -143,12 +143,6 @@ async function applyVisitProfile(patient, payload, normalizedPhone, actor, sessi
   const dobChanged = payload.patient.dateOfBirth !== patient.dateOfBirth;
   const genderChanged = payload.patient.gender !== patient.gender;
   const phoneChanged = normalizedPhone !== patient.normalizedPhone;
-  if ((nameChanged || dobChanged || genderChanged) && (payload.correction?.reason || '').trim().length < 5) {
-    throw new ApiError(409, 'Identity details differ from the saved record. Provide a correction reason or keep the saved details.', {
-      code: 'CORRECTION_REQUIRED',
-      exactMatch: fullRecord(patient),
-    });
-  }
   if (phoneChanged && !payload.acceptPhoneUpdate) {
     throw new ApiError(409, 'The contact number differs from the existing record. Confirm the phone update.', {
       code: 'PHONE_UPDATE_REQUIRED',
@@ -187,7 +181,7 @@ async function applyVisitProfile(patient, payload, normalizedPhone, actor, sessi
       entityType: 'Patient',
       entityId: patient._id,
       previousValue: previous,
-      newValue: { fullName: patient.fullName, reason: payload.correction?.reason || 'Phone confirmed during registration' },
+      newValue: { fullName: patient.fullName, reason: payload.correction?.reason || 'Updated during registration' },
       req,
     }, session);
   }

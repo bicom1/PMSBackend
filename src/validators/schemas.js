@@ -163,12 +163,24 @@ const patientBody = z.object({
 
 const visitBody = z.object({
   weightKg: z.number().gt(0).max(400).nullable().optional(),
-  heightCm: z.number().gt(36).max(96).nullable().optional(),
+  heightCm: z.number().min(36).max(96).nullable().optional(),
   referredBy: z.string().trim().max(80).optional().or(z.literal('')),
   referredByOther: z.string().max(120).optional(),
   doctorId: objectId.optional().or(z.literal('')).or(z.null()),
   procedureId: objectId.optional().or(z.literal('')).or(z.null()),
   formDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')),
+});
+
+export const visitUpdateSchema = requestSchema({
+  params: z.object({ id: objectId }),
+  body: z.object({
+    doctorId: objectId.optional().or(z.literal('')).or(z.null()),
+    procedureId: objectId.optional().or(z.literal('')).or(z.null()),
+    referredBy: z.string().trim().max(80).optional().or(z.literal('')),
+    referredByOther: z.string().max(120).optional(),
+    formDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')),
+    reason: z.string().max(500).optional(),
+  }).strict(),
 });
 
 export const formFieldListSchema = requestSchema({

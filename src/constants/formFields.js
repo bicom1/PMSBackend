@@ -24,13 +24,13 @@ const shared = (departmentCode) => [
   field(departmentCode, { key: 'nationality', label: 'Nationality', section: 'personal', fieldType: 'select', optionsSource: 'NATIONALITY', required: true, allowCustom: true, sortOrder: 40 }),
   field(departmentCode, { key: 'occupation', label: 'Occupation', section: 'personal', fieldType: 'select', optionsSource: 'OCCUPATION', required: true, allowCustom: true, sortOrder: 50 }),
   field(departmentCode, { key: 'weightKg', label: 'Weight (kg)', section: 'personal', fieldType: 'select', optionsSource: 'WEIGHT', required: true, allowCustom: true, unit: 'kg', sortOrder: 60 }),
-  field(departmentCode, { key: 'heightCm', label: 'Height (in)', section: 'personal', fieldType: 'select', optionsSource: 'HEIGHT', required: true, allowCustom: true, unit: 'in', sortOrder: 70 }),
+  field(departmentCode, { key: 'heightCm', label: 'Height', section: 'personal', fieldType: 'select', optionsSource: 'HEIGHT', required: true, allowCustom: true, unit: '', sortOrder: 70, placeholder: 'Select height' }),
   field(departmentCode, { key: 'city', label: 'City', section: 'personal', fieldType: 'select', optionsSource: 'CITY', required: true, allowCustom: true, sortOrder: 80 }),
   field(departmentCode, { key: 'address', label: 'Address', section: 'personal', fieldType: 'text', required: true, sortOrder: 90 }),
-  field(departmentCode, { key: 'doctorId', label: 'Doctor', section: 'visit', fieldType: 'doctor', required: false, sortOrder: 10 }),
-  field(departmentCode, { key: 'procedureId', label: 'Procedure', section: 'visit', fieldType: 'procedure', required: false, sortOrder: 20 }),
-  field(departmentCode, { key: 'referredBy', label: 'Referred by', section: 'visit', fieldType: 'select', optionsSource: 'REFERRAL_SOURCE', required: false, allowCustom: true, sortOrder: 30 }),
-  field(departmentCode, { key: 'formDate', label: 'Form date', section: 'visit', fieldType: 'date', required: false, sortOrder: 40 }),
+  field(departmentCode, { key: 'doctorId', label: 'Doctor', section: 'visit', fieldType: 'doctor', required: false, sortOrder: 10, placeholder: 'Select doctor' }),
+  field(departmentCode, { key: 'procedureId', label: 'Procedure', section: 'visit', fieldType: 'procedure', required: false, sortOrder: 20, placeholder: 'Select procedure' }),
+  field(departmentCode, { key: 'referredBy', label: 'Referred by', section: 'visit', fieldType: 'select', optionsSource: 'REFERRAL_SOURCE', required: false, allowCustom: true, sortOrder: 30, placeholder: 'Select referral source' }),
+  field(departmentCode, { key: 'formDate', label: 'Form date', section: 'visit', fieldType: 'date', required: false, sortOrder: 40, placeholder: 'Visit date' }),
 ];
 
 const surgeryDetails = [

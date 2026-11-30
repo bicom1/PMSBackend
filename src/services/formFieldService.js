@@ -18,6 +18,22 @@ export async function ensureFormFields() {
     { key: { $in: ['doctorId', 'procedureId', 'referredBy', 'formDate'] }, isSystem: true },
     { $set: { required: false } },
   );
+  await FormField.updateMany(
+    { key: 'heightCm', isSystem: true },
+    { $set: { label: 'Height', unit: '', placeholder: 'Select height' } },
+  );
+  await FormField.updateMany(
+    { key: 'doctorId', isSystem: true },
+    { $set: { placeholder: 'Select doctor' } },
+  );
+  await FormField.updateMany(
+    { key: 'procedureId', isSystem: true },
+    { $set: { placeholder: 'Select procedure' } },
+  );
+  await FormField.updateMany(
+    { key: 'referredBy', isSystem: true },
+    { $set: { placeholder: 'Select referral source' } },
+  );
 }
 
 export async function listFormFields(query = {}) {

@@ -16,6 +16,7 @@ import * as schemas from '../validators/schemas.js';
 
 const staff = [ROLES.ADMIN, ROLES.CLINIC_MANAGER];
 const clinicalReaders = [ROLES.ADMIN, ROLES.DOCTOR];
+const remarkReaders = [ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.DOCTOR];
 
 export function registerRoutes(app) {
   app.get('/', (_req, res) => {
@@ -94,11 +95,12 @@ export function registerRoutes(app) {
   submissionRouter.get('/:id', validate(schemas.idSchema), submissions.detail);
   submissionRouter.patch('/:id/booking', authorize(...staff), validate(schemas.bookingSchema), submissions.booking);
   submissionRouter.patch('/:id/doctor', authorize(...staff), validate(schemas.reassignSchema), submissions.reassign);
+  submissionRouter.patch('/:id/visit', authorize(...staff), validate(schemas.visitUpdateSchema), submissions.visit);
   submissionRouter.patch('/:id/operational-remark', authorize(...staff), validate(schemas.remarkTextSchema), submissions.operationalRemark);
   submissionRouter.post('/:id/documents', authorize(...staff), validate(schemas.idSchema), uploadPdfs, submissions.upload);
   submissionRouter.post('/:id/prescriptions', authorize(ROLES.DOCTOR), validate(schemas.prescriptionSchema), submissions.createPrescription);
   submissionRouter.post('/:id/remarks', authorize(ROLES.DOCTOR), validate(schemas.clinicalRemarkSchema), submissions.createRemark);
-  submissionRouter.get('/:id/voice-recordings', authorize(...clinicalReaders), validate(schemas.idSchema), voice.listForSubmission);
+  submissionRouter.get('/:id/voice-recordings', authorize(...remarkReaders), validate(schemas.idSchema), voice.listForSubmission);
   submissionRouter.post('/:id/voice-recordings', authorize(ROLES.DOCTOR), validate(schemas.voiceCreateSchema), voice.create);
   app.use('/api/submissions', submissionRouter);
 
@@ -123,7 +125,7 @@ export function registerRoutes(app) {
 
   app.patch('/api/voice-recordings/:id', requireAuth, authorize(ROLES.DOCTOR), validate(schemas.voiceUpdateSchema), voice.update);
   app.post('/api/voice-recordings/:id/audio', requireAuth, authorize(ROLES.DOCTOR), validate(schemas.idSchema), uploadVoiceAudio, voice.uploadAudio);
-  app.get('/api/voice-recordings/:id/audio', requireAuth, authorize(...clinicalReaders), validate(schemas.idSchema), voice.playAudio);
+  app.get('/api/voice-recordings/:id/audio', requireAuth, authorize(...remarkReaders), validate(schemas.idSchema), voice.playAudio);
 
   app.get('/api/documents/:id/view', requireAuth, validate(schemas.idSchema), submissions.viewDocument);
   app.get('/api/documents/:id/download', requireAuth, validate(schemas.idSchema), submissions.downloadDocument);

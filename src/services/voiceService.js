@@ -21,8 +21,21 @@ function extensionOf(filename = '', mimeType = '') {
   return 'webm';
 }
 
-function present(recording, actor) {
-  const canEdit = actor?.role === ROLES.DOCTOR && String(recording.doctor) === String(actor._id);
+function doctorCanEditRecording(actor, recording, submission = null) {
+  if (actor?.role !== ROLES.DOCTOR) return false;
+  if (recording?.doctor && String(recording.doctor) === String(actor._id)) return true;
+  if (submission?.doctor && String(submission.doctor) === String(actor._id)) return true;
+  return false;
+}
+
+function assertDoctorCanEditRecording(actor, recording, submission) {
+  if (!doctorCanEditRecording(actor, recording, submission)) {
+    throw new ApiError(403, 'Only the doctor who wrote this remark can edit it');
+  }
+}
+
+function present(recording, actor, submission = null) {
+  const canEdit = doctorCanEditRecording(actor, recording, submission);
   return {
     id: recording._id,
     submissionId: recording.submission,
@@ -53,9 +66,8 @@ function present(recording, actor) {
 
 export async function listVoiceRecordings(submissionId, actor) {
   const submission = await getSubmissionForActor(actor, submissionId);
-  if (actor.role === ROLES.CLINIC_MANAGER) return [];
   const items = await VoiceRecording.find({ submission: submission._id, isDeleted: false }).sort({ recordedOn: -1, createdAt: -1 });
-  return items.map((item) => present(item, actor));
+  return items.map((item) => present(item, actor, submission));
 }
 
 export async function createVoiceRecording(submissionId, input, actor, req) {
@@ -68,7 +80,7 @@ export async function createVoiceRecording(submissionId, input, actor, req) {
       clientSessionId: input.clientSessionId,
       isDeleted: false,
     });
-    if (existing) return present(existing, actor);
+    if (existing) return present(existing, actor, submission);
   }
   const recordedOn = isIsoDate(input.recordedOn) ? input.recordedOn : clinicToday();
   const recording = await VoiceRecording.create({
@@ -96,17 +108,14 @@ export async function createVoiceRecording(submissionId, input, actor, req) {
     newValue: { submissionId: submission._id, patientCode: submission.patientCode },
     req,
   });
-  return present(recording, actor);
+  return present(recording, actor, submission);
 }
 
 export async function updateVoiceRecording(id, input, actor, req) {
   const recording = await VoiceRecording.findOne({ _id: id, isDeleted: false });
   if (!recording) throw new ApiError(404, 'Voice recording not found');
   const submission = await getSubmissionForActor(actor, recording.submission);
-  assertAssignedDoctor(actor, submission);
-  if (String(recording.doctor) !== String(actor._id)) {
-    throw new ApiError(403, 'Only the recording doctor can update this recording');
-  }
+  assertDoctorCanEditRecording(actor, recording, submission);
   if (input.status) recording.status = input.status;
   if (input.durationMs != null) recording.durationMs = Math.max(0, Number(input.durationMs) || 0);
   if (isIsoDate(input.recordedOn)) recording.recordedOn = input.recordedOn;
@@ -128,17 +137,14 @@ export async function updateVoiceRecording(id, input, actor, req) {
     newValue: { status: recording.status, durationMs: recording.durationMs },
     req,
   });
-  return present(recording, actor);
+  return present(recording, actor, submission);
 }
 
 export async function saveVoiceAudio(id, file, actor, req, { asChunk = false, chunkIndex = 0, durationMs } = {}) {
   const recording = await VoiceRecording.findOne({ _id: id, isDeleted: false });
   if (!recording) throw new ApiError(404, 'Voice recording not found');
   const submission = await getSubmissionForActor(actor, recording.submission);
-  assertAssignedDoctor(actor, submission);
-  if (String(recording.doctor) !== String(actor._id)) {
-    throw new ApiError(403, 'Only the recording doctor can upload audio');
-  }
+  assertDoctorCanEditRecording(actor, recording, submission);
   if (!file?.buffer?.length) throw new ApiError(400, 'Audio file is required');
   const extension = extensionOf(file.originalname, file.mimetype);
   if (!AUDIO_EXTENSIONS.has(extension)) throw new ApiError(400, 'Unsupported audio format');
@@ -179,7 +185,7 @@ export async function saveVoiceAudio(id, file, actor, req, { asChunk = false, ch
       newValue: { asChunk, size: file.buffer.length, storageKey: saved.storageKey },
       req,
     });
-    return present(recording, actor);
+    return present(recording, actor, submission);
   } catch (error) {
     recording.status = 'failed';
     recording.error = error.message || 'Audio upload failed';
@@ -192,7 +198,6 @@ export async function readVoiceAudio(id, actor, req) {
   const recording = await VoiceRecording.findOne({ _id: id, isDeleted: false });
   if (!recording) throw new ApiError(404, 'Voice recording not found');
   await getSubmissionForActor(actor, recording.submission);
-  if (actor.role === ROLES.CLINIC_MANAGER) throw new ApiError(403, 'Clinic managers cannot access voice recordings');
   if (!recording.storageKey) throw new ApiError(404, 'Audio is not available yet');
   const storage = await getStorage();
   const buffer = await storage.openFile(recording.storageKey);

@@ -17,8 +17,8 @@ const doctorHistorySchema = new mongoose.Schema(
   {
     fromDoctor: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     fromDoctorName: { type: String, default: '' },
-    toDoctor: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
-    toDoctorName: String,
+    toDoctor: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    toDoctorName: { type: String, default: '' },
     at: Date,
     by: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     byName: String,
@@ -75,6 +75,8 @@ const submissionSchema = new mongoose.Schema(
       acknowledgedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    staffReviewedAt: { type: Date, default: null },
+    staffReviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     isDeleted: { type: Boolean, default: false },
   },
   { timestamps: true, collection: 'submissions' },
@@ -89,5 +91,6 @@ submissionSchema.index({ patientCode: 1 });
 submissionSchema.index({ normalizedPhone: 1 });
 submissionSchema.index({ patientName: 1 });
 submissionSchema.index({ referredBy: 1, formDate: -1 });
+submissionSchema.index({ staffReviewedAt: 1, createdAt: -1 });
 
 export const Submission = mongoose.models.Submission || mongoose.model('Submission', submissionSchema);

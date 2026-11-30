@@ -70,7 +70,6 @@ describe('patient registration and identification', () => {
     const corrected = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
       mode: 'attach',
       existingPatientId: first.body.data.patient.id,
-      correction: { reason: 'Corrected spelling at the counter' },
       patient: { fullName: 'Sara Khan' },
     }));
     expect(corrected.status).toBe(201);

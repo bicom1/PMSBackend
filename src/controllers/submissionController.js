@@ -28,6 +28,10 @@ export const reassign = asyncHandler(async (req, res) => {
   res.json({ success: true, data: await submissions.reassignDoctor(req.params.id, req.body, req.user, req) });
 });
 
+export const visit = asyncHandler(async (req, res) => {
+  res.json({ success: true, data: await submissions.updateVisitDetails(req.params.id, req.body, req.user, req) });
+});
+
 export const operationalRemark = asyncHandler(async (req, res) => {
   res.json({ success: true, data: await submissions.updateOperationalRemark(req.params.id, req.body.text, req.user, req) });
 });
