@@ -341,7 +341,7 @@ async function decorateHistory(submissions, actor, anchor) {
   const detailed = submissions.map((item) => ({
     ...presentSubmission(item),
     skinDetails: skinById.get(String(item._id)) || null,
-    surgeryDetails: surgeryById.get(String(item._id)) || null,
+    surgeryDetails: presentSurgeryDetails(surgeryById.get(String(item._id)) || null),
   }));
   if (actor.role === ROLES.CLINIC_MANAGER) return detailed;
   const prescriptions = await loadPrescriptions(ids, actor, anchor);
