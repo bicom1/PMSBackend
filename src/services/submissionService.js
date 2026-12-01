@@ -245,18 +245,38 @@ function capabilitiesFor(actor, submission) {
   const assignedDoctor = actor.role === ROLES.DOCTOR
     && submission.doctor
     && String(submission.doctor) === String(actor._id);
+  const isSurgery = String(submission.departmentCode || '').toUpperCase() === 'SURGERY';
+  const isStaff = [ROLES.ADMIN, ROLES.CLINIC_MANAGER].includes(actor.role);
   return {
-    canBook: actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER,
-    canReassign: actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER,
-    canChangeDoctor: actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER,
-    canUpload: actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER,
-    canEditOperational: actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER,
-    canEditSurgeryDetails: [ROLES.ADMIN, ROLES.CLINIC_MANAGER].includes(actor.role)
-      && String(submission.departmentCode || '').toUpperCase() === 'SURGERY',
+    canBook: isStaff,
+    canReassign: isStaff,
+    canChangeDoctor: isStaff,
+    canUpload: isStaff,
+    canEditOperational: isStaff,
+    canEditSurgeryDetails: isStaff && isSurgery,
+    // Doctors, managers, and admins can view surgery/skin department form details.
+    canViewDepartmentDetails: isStaff || actor.role === ROLES.DOCTOR,
     canViewClinical: actor.role !== ROLES.CLINIC_MANAGER,
     canViewClinicalRemarks: [ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.DOCTOR].includes(actor.role),
     canEditClinical: assignedDoctor,
-    canUpdateConsultation: assignedDoctor || actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER,
+    canUpdateConsultation: assignedDoctor || isStaff,
+  };
+}
+
+function presentSurgeryDetails(detail) {
+  if (!detail) return null;
+  const raw = typeof detail.toObject === 'function' ? detail.toObject() : detail;
+  return {
+    ...raw,
+    anesthesiaTypeLabel: raw.anesthesiaTypeLabel || raw.anesthesiaType || '',
+    dietLabel: raw.dietLabel || raw.diet || '',
+    bloodTestStatusLabel: raw.bloodTestStatusLabel || raw.bloodTestStatus || '',
+    locationOfSurgeryLabel: raw.locationOfSurgeryLabel || raw.locationOfSurgery || '',
+    mriLabel: raw.mriLabel || raw.mri || '',
+    surgeryCost: raw.surgeryCost == null ? null : raw.surgeryCost,
+    followUpSessions: raw.followUpSessions == null ? null : raw.followUpSessions,
+    anyOther: raw.anyOther || '',
+    fields: Array.isArray(raw.fields) ? raw.fields : [],
   };
 }
 
@@ -355,7 +375,7 @@ export async function getSubmissionDetail(id, actor) {
     submission: presentSubmission(submission),
     patient: presentPatient(patient, { includeCnic: true }),
     skinDetails,
-    surgeryDetails,
+    surgeryDetails: presentSurgeryDetails(surgeryDetails),
     documents: documents.map((document) => presentDocument(document, actor)),
     prescriptions,
     remarks,
