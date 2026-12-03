@@ -39,7 +39,7 @@ const surgeryDetails = [
   field('SURGERY', { key: 'bloodTestStatus', label: 'Blood test status', section: 'details', fieldType: 'select', optionsSource: 'BLOOD_TEST_STATUS', allowCustom: true, sortOrder: 30, placeholder: 'Select blood test status' }),
   field('SURGERY', { key: 'locationOfSurgery', label: 'Location of surgery', section: 'details', fieldType: 'select', optionsSource: 'SURGERY_LOCATION', allowCustom: true, sortOrder: 40, placeholder: 'Select location of surgery' }),
   field('SURGERY', { key: 'mri', label: 'MRI', section: 'details', fieldType: 'select', optionsSource: 'MRI_STATUS', allowCustom: true, sortOrder: 50, placeholder: 'Select MRI status' }),
-  field('SURGERY', { key: 'surgeryCost', label: 'Surgery cost', section: 'details', fieldType: 'number', sortOrder: 60, placeholder: 'Enter surgery cost' }),
+  field('SURGERY', { key: 'surgeryCost', label: 'Surgery cost', section: 'details', fieldType: 'number', sortOrder: 60, placeholder: 'Enter any amount (not a payment)' }),
   field('SURGERY', { key: 'followUpSessions', label: 'Follow-up sessions', section: 'details', fieldType: 'select', optionsSource: 'FOLLOW_UP', allowCustom: true, sortOrder: 70, placeholder: 'Select follow-up sessions' }),
   field('SURGERY', { key: 'anyOther', label: 'Any other', section: 'details', fieldType: 'textarea', sortOrder: 80, placeholder: 'Any other notes' }),
 ];

@@ -40,7 +40,7 @@ export async function ensureFormFields() {
     bloodTestStatus: 'Select blood test status',
     locationOfSurgery: 'Select location of surgery',
     mri: 'Select MRI status',
-    surgeryCost: 'Enter surgery cost',
+    surgeryCost: 'Enter any amount (not a payment)',
     followUpSessions: 'Select follow-up sessions',
     anyOther: 'Any other notes',
   };

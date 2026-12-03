@@ -191,7 +191,8 @@ export const surgeryDetailsUpdateSchema = requestSchema({
     bloodTestStatus: z.string().max(80).optional().or(z.literal('')),
     locationOfSurgery: z.string().max(80).optional().or(z.literal('')),
     mri: z.string().max(80).optional().or(z.literal('')),
-    surgeryCost: z.union([z.number().min(0).max(100000000), z.literal(''), z.null()]).optional(),
+    // Informational estimate only — not a payment. Accept any non-negative amount.
+    surgeryCost: z.union([z.literal(''), z.null(), z.coerce.number().min(0).finite()]).optional(),
     followUpSessions: z.union([z.number().int().min(0).max(500), z.literal(''), z.null()]).optional(),
     anyOther: z.string().max(2000).optional().or(z.literal('')),
   }).strict(),
@@ -280,7 +281,7 @@ export const submissionSchema = requestSchema({
       anesthesiaType: z.string().max(80).optional(),
       diet: z.string().max(80).optional(),
       bloodTestStatus: z.string().max(80).optional(),
-      surgeryCost: z.number().min(0).max(100000000).nullable().optional(),
+      surgeryCost: z.union([z.literal(''), z.null(), z.coerce.number().min(0).finite()]).optional(),
       followUpSessions: z.number().int().min(0).max(500).nullable().optional(),
       locationOfSurgery: z.string().max(80).optional(),
       mri: z.string().max(80).optional(),
