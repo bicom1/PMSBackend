@@ -256,6 +256,7 @@ function capabilitiesFor(actor, submission) {
     canEditOperational: isStaff,
     canViewOperational: isStaff || actor.role === ROLES.DOCTOR,
     canEditSurgeryDetails: isStaff && isSurgery,
+    canEditSkinDetails: isStaff && String(submission.departmentCode || '').toUpperCase() === 'SKIN',
     canViewDepartmentDetails: isStaff || actor.role === ROLES.DOCTOR,
     canViewClinical: actor.role !== ROLES.CLINIC_MANAGER,
     // Doctor clinical remarks tab (voice/notes): doctors + admin.
@@ -404,6 +405,12 @@ export async function getSubmissionDetail(id, actor) {
   const linkedVisit = [ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.DOCTOR].includes(actor.role)
     ? await linkedVisitFor(patient)
     : null;
+  const { FormField } = await import('../models/FormField.js');
+  const departmentFields = await FormField.find({
+    departmentCode: submission.departmentCode,
+    isActive: true,
+    isSystem: false,
+  }).sort({ section: 1, sortOrder: 1, label: 1 }).limit(100).lean();
   await markSubmissionOpened(actor, submission._id);
   await markSubmissionNotificationsRead(actor, submission._id);
   return {
@@ -411,6 +418,14 @@ export async function getSubmissionDetail(id, actor) {
     patient: presentPatient(patient, { includeCnic: true }),
     skinDetails,
     surgeryDetails: presentSurgeryDetails(surgeryDetails),
+    departmentFields: departmentFields.map((field) => ({
+      key: field.key,
+      label: field.label,
+      fieldType: field.fieldType,
+      section: field.section,
+      placeholder: field.placeholder || '',
+      unit: field.unit || '',
+    })),
     linkedVisit,
     documents: documents.map((document) => presentDocument(document, actor)),
     prescriptions,
@@ -856,6 +871,53 @@ export async function updateVisitDetails(id, input, actor, req) {
     req,
   });
   return presentSubmission(submission);
+}
+
+export async function updateSkinDetails(id, input, actor, req) {
+  if (![ROLES.ADMIN, ROLES.CLINIC_MANAGER].includes(actor.role)) {
+    throw new ApiError(403, 'You do not have permission to update skin details');
+  }
+  const submission = await Submission.findOne({ _id: id, isDeleted: false });
+  if (!submission) throw new ApiError(404, 'Submission not found');
+  if (submission.departmentCode !== 'SKIN') {
+    throw new ApiError(400, 'Skin details are only available on skin forms');
+  }
+
+  const { FormField } = await import('../models/FormField.js');
+  const definitions = await FormField.find({
+    departmentCode: 'SKIN',
+    isActive: true,
+    isSystem: false,
+  }).sort({ section: 1, sortOrder: 1, label: 1 });
+  const inputByKey = new Map((input.fields || []).map((field) => [field.key, String(field.value || '').trim().slice(0, 2000)]));
+  const nextFields = definitions.map((definition) => ({
+    key: definition.key,
+    label: definition.label,
+    value: inputByKey.has(definition.key) ? inputByKey.get(definition.key) : '',
+  }));
+
+  let detail = await SkinSubmissionDetail.findOne({ submission: submission._id });
+  if (!detail) {
+    detail = new SkinSubmissionDetail({ submission: submission._id, pendingClinicConfirmation: true, fields: [] });
+  }
+  const previous = { fields: detail.fields || [] };
+  const existingByKey = new Map((detail.fields || []).map((field) => [field.key, field.value || '']));
+  detail.fields = nextFields.map((field) => ({
+    key: field.key,
+    label: field.label,
+    value: inputByKey.has(field.key) ? inputByKey.get(field.key) : (existingByKey.get(field.key) || ''),
+  }));
+  await detail.save();
+  await writeAudit({
+    actor,
+    action: AUDIT.SKIN_DETAILS_UPDATED,
+    entityType: 'SkinSubmissionDetail',
+    entityId: detail._id,
+    previousValue: previous,
+    newValue: { fields: detail.fields },
+    req,
+  });
+  return detail.toObject();
 }
 
 export async function updateSurgeryDetails(id, input, actor, req) {

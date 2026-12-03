@@ -197,6 +197,16 @@ export const surgeryDetailsUpdateSchema = requestSchema({
   }).strict(),
 });
 
+export const skinDetailsUpdateSchema = requestSchema({
+  params: z.object({ id: objectId }),
+  body: z.object({
+    fields: z.array(z.object({
+      key: z.string().trim().min(1).max(80),
+      value: z.string().max(2000).optional().or(z.literal('')),
+    }).strict()).max(50),
+  }).strict(),
+});
+
 export const formFieldListSchema = requestSchema({
   query: z.object({
     departmentCode: z.enum(['SKIN', 'SURGERY']).optional(),
