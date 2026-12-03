@@ -252,14 +252,46 @@ function capabilitiesFor(actor, submission) {
     canReassign: isStaff,
     canChangeDoctor: isStaff,
     canUpload: isStaff,
+    // Overview clinical remarks (ex-operational): staff add, doctors read.
     canEditOperational: isStaff,
+    canViewOperational: isStaff || actor.role === ROLES.DOCTOR,
     canEditSurgeryDetails: isStaff && isSurgery,
-    // Doctors, managers, and admins can view surgery/skin department form details.
     canViewDepartmentDetails: isStaff || actor.role === ROLES.DOCTOR,
     canViewClinical: actor.role !== ROLES.CLINIC_MANAGER,
-    canViewClinicalRemarks: [ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.DOCTOR].includes(actor.role),
+    // Doctor clinical remarks tab (voice/notes): doctors + admin.
+    canViewClinicalRemarks: actor.role === ROLES.DOCTOR || actor.role === ROLES.ADMIN,
     canEditClinical: assignedDoctor,
     canUpdateConsultation: assignedDoctor || isStaff,
+  };
+}
+
+async function linkedVisitFor(patient) {
+  const other = await findOtherDepartmentByCnic(patient);
+  if (!other) return null;
+  const otherSubmission = await Submission.findOne({ patient: other._id, isDeleted: false })
+    .sort({ formDate: -1, createdAt: -1 });
+  if (!otherSubmission) {
+    return {
+      patientId: other._id,
+      patientCode: other.patientCode,
+      departmentCode: other.departmentCode,
+      submissionId: null,
+      doctorId: null,
+      doctorName: '',
+      procedure: '',
+      formDate: '',
+    };
+  }
+  return {
+    patientId: other._id,
+    patientCode: other.patientCode,
+    departmentCode: other.departmentCode,
+    submissionId: otherSubmission._id,
+    doctorId: otherSubmission.doctor || null,
+    doctorName: otherSubmission.doctorName || '',
+    procedure: otherSubmission.procedureName || '',
+    formDate: otherSubmission.formDate || '',
+    bookingStatus: otherSubmission.bookingStatus,
   };
 }
 
@@ -369,6 +401,9 @@ export async function getSubmissionDetail(id, actor) {
     listVoiceRecordings(submission._id, actor),
     historyFor(patient, submission, actor),
   ]);
+  const linkedVisit = [ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.DOCTOR].includes(actor.role)
+    ? await linkedVisitFor(patient)
+    : null;
   await markSubmissionOpened(actor, submission._id);
   await markSubmissionNotificationsRead(actor, submission._id);
   return {
@@ -376,6 +411,7 @@ export async function getSubmissionDetail(id, actor) {
     patient: presentPatient(patient, { includeCnic: true }),
     skinDetails,
     surgeryDetails: presentSurgeryDetails(surgeryDetails),
+    linkedVisit,
     documents: documents.map((document) => presentDocument(document, actor)),
     prescriptions,
     remarks,
@@ -509,7 +545,7 @@ function renderHistoryPdf({ patient, history, includeClinical, documentsBySubmis
           ['Age at visit', item.ageAtSubmission],
         ]);
         detailLine([['Referred by', item.referredByOther || item.referredByLabel]]);
-        detailLine([['Operational remark', item.operationalRemark]]);
+        detailLine([['Clinical remark', item.operationalRemark]]);
         if (item.surgeryDetails) {
           const surgery = item.surgeryDetails;
           detailLine([['Anesthesia', surgery.anesthesiaTypeLabel], ['Diet', surgery.dietLabel]]);
