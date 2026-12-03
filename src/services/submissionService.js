@@ -989,7 +989,7 @@ export async function updateSurgeryDetails(id, input, actor, req) {
     },
     req,
   });
-  return detail.toObject();
+  return presentSurgeryDetails(detail);
 }
 
 export async function updateOperationalRemark(id, text, actor, req) {
