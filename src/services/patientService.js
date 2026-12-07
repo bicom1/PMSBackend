@@ -280,7 +280,7 @@ export async function preparePatientForSubmission(payload, department, actor, se
 
 async function writeLink(skin, surgery, actor, session, req, method, reason) {
   if (skin.departmentCode !== 'SKIN' || surgery.departmentCode !== 'DENTAL') {
-    throw new ApiError(400, 'Link a Skin record with a Surgery record');
+    throw new ApiError(400, 'Link a Skin record with a Dental record');
   }
   if (skin.identity && surgery.identity && String(skin.identity) !== String(surgery.identity)) {
     throw new ApiError(409, 'These records are already linked to different identities');

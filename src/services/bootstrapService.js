@@ -7,12 +7,14 @@ import { POLICY_DEPARTMENTS, POLICY_ITEMS } from '../constants/index.js';
 import { INTAKE_OPTIONS, SKIN_PROCEDURES, SURGERY_PROCEDURES } from '../constants/intakeOptions.js';
 import { ensureFormFields } from './formFieldService.js';
 import { migrateSurgeryToDental } from './migrateSurgeryToDental.js';
+import { ensureQrIntakeActor } from './publicIntakeService.js';
 
 const DENTAL_PROCEDURES = SURGERY_PROCEDURES;
 
 export async function ensureClinicFoundation() {
   await migrateSurgeryToDental();
   await ensureFormFields();
+  await ensureQrIntakeActor();
   const departments = [
     { code: 'SKIN', name: 'Skin Department', patientIdPrefix: 'SKN', description: 'Skin department intake.' },
     { code: 'DENTAL', name: 'Dental Department', patientIdPrefix: 'DNT', description: 'Dental department intake.' },
