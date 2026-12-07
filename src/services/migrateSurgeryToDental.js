@@ -10,14 +10,52 @@ import { Procedure } from '../models/Procedure.js';
 import { Submission } from '../models/Submission.js';
 import { VoiceRecording } from '../models/VoiceRecording.js';
 
-const COLLECTIONS = [
-  'patients',
-  'submissions',
-  'procedures',
-  'formfields',
-  'notifications',
-  'voicerecordings',
-];
+/**
+ * Move procedures from one department to another without unique-index collisions.
+ * If the destination already has the same name, keep destination and retarget submissions.
+ */
+async function mergeProcedures(fromDepartmentId, toDepartmentId) {
+  if (!fromDepartmentId || !toDepartmentId) return;
+  if (String(fromDepartmentId) === String(toDepartmentId)) {
+    await Procedure.updateMany(
+      { department: toDepartmentId, departmentCode: 'SURGERY' },
+      { $set: { departmentCode: 'DENTAL' } },
+    );
+    return;
+  }
+
+  const source = await Procedure.find({ department: fromDepartmentId });
+  for (const procedure of source) {
+    const existing = await Procedure.findOne({
+      department: toDepartmentId,
+      name: procedure.name,
+    });
+    if (existing) {
+      await Submission.updateMany(
+        { procedure: procedure._id },
+        { $set: { procedure: existing._id, procedureName: existing.name } },
+      );
+      await Procedure.deleteOne({ _id: procedure._id });
+      continue;
+    }
+    procedure.department = toDepartmentId;
+    procedure.departmentCode = 'DENTAL';
+    await procedure.save();
+  }
+}
+
+async function mergeFormFieldsToDental() {
+  const legacy = await FormField.find({ departmentCode: 'SURGERY' });
+  for (const field of legacy) {
+    const existing = await FormField.findOne({ departmentCode: 'DENTAL', key: field.key });
+    if (existing) {
+      await FormField.deleteOne({ _id: field._id });
+      continue;
+    }
+    field.departmentCode = 'DENTAL';
+    await field.save();
+  }
+}
 
 /**
  * One-shot migration: rename department SURGERY → DENTAL across live data.
@@ -43,11 +81,20 @@ export async function migrateSurgeryToDental() {
       },
     );
     dentalDept = await Department.findById(surgeryDept._id);
+    await Procedure.updateMany(
+      { department: dentalDept._id },
+      { $set: { departmentCode: 'DENTAL' } },
+    );
   } else if (surgeryDept && dentalDept) {
-    // Prefer DENTAL doc; retarget references from SURGERY dept id → DENTAL id where needed.
-    await Patient.updateMany({ department: surgeryDept._id }, { $set: { department: dentalDept._id, departmentCode: 'DENTAL' } });
-    await Submission.updateMany({ department: surgeryDept._id }, { $set: { department: dentalDept._id, departmentCode: 'DENTAL' } });
-    await Procedure.updateMany({ department: surgeryDept._id }, { $set: { department: dentalDept._id, departmentCode: 'DENTAL' } });
+    await Patient.updateMany(
+      { department: surgeryDept._id },
+      { $set: { department: dentalDept._id, departmentCode: 'DENTAL' } },
+    );
+    await Submission.updateMany(
+      { department: surgeryDept._id },
+      { $set: { department: dentalDept._id, departmentCode: 'DENTAL' } },
+    );
+    await mergeProcedures(surgeryDept._id, dentalDept._id);
     await Department.deleteOne({ _id: surgeryDept._id });
   } else if (!dentalDept) {
     await Department.updateOne(
@@ -63,6 +110,7 @@ export async function migrateSurgeryToDental() {
       },
       { upsert: true },
     );
+    dentalDept = await Department.findOne({ code: 'DENTAL' });
   } else {
     await Department.updateOne(
       { code: 'DENTAL' },
@@ -70,23 +118,34 @@ export async function migrateSurgeryToDental() {
     );
   }
 
-  for (const name of COLLECTIONS) {
-    try {
-      await db.collection(name).updateMany(
-        { departmentCode: 'SURGERY' },
-        { $set: { departmentCode: 'DENTAL' } },
-      );
-    } catch {
-      // collection may not exist yet
+  // Any leftover SURGERY-coded procedures (by code only).
+  if (dentalDept) {
+    const leftover = await Procedure.find({ departmentCode: 'SURGERY' });
+    for (const procedure of leftover) {
+      const existing = await Procedure.findOne({
+        department: dentalDept._id,
+        name: procedure.name,
+        _id: { $ne: procedure._id },
+      });
+      if (existing) {
+        await Submission.updateMany(
+          { procedure: procedure._id },
+          { $set: { procedure: existing._id, procedureName: existing.name } },
+        );
+        await Procedure.deleteOne({ _id: procedure._id });
+      } else {
+        procedure.department = dentalDept._id;
+        procedure.departmentCode = 'DENTAL';
+        await procedure.save();
+      }
     }
   }
 
-  await FormField.updateMany({ departmentCode: 'SURGERY' }, { $set: { departmentCode: 'DENTAL' } });
   await Patient.updateMany({ departmentCode: 'SURGERY' }, { $set: { departmentCode: 'DENTAL' } });
   await Submission.updateMany({ departmentCode: 'SURGERY' }, { $set: { departmentCode: 'DENTAL' } });
-  await Procedure.updateMany({ departmentCode: 'SURGERY' }, { $set: { departmentCode: 'DENTAL' } });
   await Notification.updateMany({ departmentCode: 'SURGERY' }, { $set: { departmentCode: 'DENTAL' } });
   await VoiceRecording.updateMany({ departmentCode: 'SURGERY' }, { $set: { departmentCode: 'DENTAL' } });
+  await mergeFormFieldsToDental();
 
   const surgeryCounter = await PatientIdCounter.findOne({ departmentCode: 'SURGERY' });
   const dentalCounter = await PatientIdCounter.findOne({ departmentCode: 'DENTAL' });
@@ -122,7 +181,11 @@ export async function migrateSurgeryToDental() {
     }
   }
 
-  await MasterData.updateMany({ type: 'SURGERY_FIELD' }, { $set: { type: 'DENTAL_FIELD' } });
+  try {
+    await MasterData.updateMany({ type: 'SURGERY_FIELD' }, { $set: { type: 'DENTAL_FIELD' } });
+  } catch {
+    // ignore type collisions on master data
+  }
 
   return { migrated: true };
 }
