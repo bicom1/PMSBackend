@@ -106,9 +106,9 @@ export async function listMasterData(query = {}) {
 export async function createMasterData(input, actor, req) {
   const value = (input.value || slugify(input.label)).toLowerCase();
   let department = null;
-  if (input.departmentCode || input.type === 'SKIN_FIELD' || input.type === 'SURGERY_FIELD') {
+  if (input.departmentCode || input.type === 'SKIN_FIELD' || input.type === 'SURGERY_FIELD' || input.type === 'DENTAL_FIELD') {
     const code = input.departmentCode
-      || (input.type === 'SKIN_FIELD' ? 'SKIN' : input.type === 'SURGERY_FIELD' ? 'SURGERY' : null);
+      || (input.type === 'SKIN_FIELD' ? 'SKIN' : (input.type === 'SURGERY_FIELD' || input.type === 'DENTAL_FIELD') ? 'DENTAL' : null);
     if (code) {
       department = await Department.findOne({ code, isActive: true });
       if (!department) throw new ApiError(400, 'Department not found');
@@ -178,8 +178,8 @@ export async function deleteMasterData(id, actor, req) {
 function resolvePolicyKey(departmentCode) {
   const code = String(departmentCode || '').toUpperCase();
   if (code === 'SKIN') return 'PATIENT_ACK_SKIN';
-  if (code === 'SURGERY') return 'PATIENT_ACK_SURGERY';
-  throw new ApiError(400, 'Select Skin or Surgery for this policy');
+  if (code === 'DENTAL' || code === 'SURGERY') return 'PATIENT_ACK_DENTAL';
+  throw new ApiError(400, 'Select Skin or Dental for this policy');
 }
 
 export async function getCurrentPolicy(departmentCode = 'SKIN') {

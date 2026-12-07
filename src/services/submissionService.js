@@ -26,7 +26,8 @@ import { markSubmissionNotificationsRead, notifyDoctorOfPatient } from './notifi
 import { applyUnread, markSubmissionOpened, openedIdSet, staffReviewedIdSet } from './recordViewService.js';
 import { listVoiceRecordings } from './voiceService.js';
 import PDFDocument from 'pdfkit';
-import { AUDIT, BOOKING_STATUS, CONSULTATION_STATUS, ROLES, SURGERY_SELECTS } from '../constants/index.js';
+import { AUDIT, BOOKING_STATUS, CONSULTATION_STATUS, DENTAL_SELECTS, INTAKE_STAFF_ROLES, ROLES } from '../constants/index.js';
+import { isDentalDepartment, normalizeDepartmentCode } from '../utils/departments.js';
 import { formatHeight } from '../utils/height.js';
 
 function escapeRegex(value) {
@@ -54,11 +55,12 @@ async function assertChoice(type, value, label) {
 }
 
 export async function createSubmission(payload, actor, req) {
-  if (![ROLES.ADMIN, ROLES.CLINIC_MANAGER].includes(actor.role)) {
+  if (!INTAKE_STAFF_ROLES.includes(actor.role) && actor.role !== 'PUBLIC_QR') {
     throw new ApiError(403, 'You do not have permission to register patients');
   }
   const result = await withTransaction(async (session) => {
-    const department = await withSession(Department.findOne({ code: payload.departmentCode, isActive: true }), session);
+    const departmentCode = normalizeDepartmentCode(payload.departmentCode);
+    const department = await withSession(Department.findOne({ code: departmentCode, isActive: true }), session);
     if (!department) throw new ApiError(400, 'Department not found');
     const procedureId = payload.visit.procedureId || null;
     const doctorId = payload.visit.doctorId || null;
@@ -229,7 +231,7 @@ async function saveSkinDetails(submissionId, fields, session) {
 
 async function saveSurgeryDetails(submissionId, details, session) {
   const stored = { submission: submissionId, pendingClinicConfirmation: true };
-  for (const select of SURGERY_SELECTS) {
+  for (const select of DENTAL_SELECTS) {
     const selected = await optionLabel(select.type, details[select.key] || '');
     stored[select.key] = selected.value;
     stored[`${select.key}Label`] = selected.label;
@@ -237,7 +239,7 @@ async function saveSurgeryDetails(submissionId, details, session) {
   stored.surgeryCost = details.surgeryCost ?? null;
   stored.followUpSessions = details.followUpSessions ?? null;
   stored.anyOther = details.anyOther?.trim() || '';
-  stored.fields = await mapCustomFields('SURGERY', details.fields || [], session);
+  stored.fields = await mapCustomFields('DENTAL', details.fields || [], session);
   await SurgerySubmissionDetail.create([stored], mongoOpts(session));
 }
 
@@ -245,7 +247,7 @@ function capabilitiesFor(actor, submission) {
   const assignedDoctor = actor.role === ROLES.DOCTOR
     && submission.doctor
     && String(submission.doctor) === String(actor._id);
-  const isSurgery = String(submission.departmentCode || '').toUpperCase() === 'SURGERY';
+  const isSurgery = isDentalDepartment(submission.departmentCode);
   const isStaff = [ROLES.ADMIN, ROLES.CLINIC_MANAGER].includes(actor.role);
   return {
     canBook: isStaff,
@@ -256,6 +258,7 @@ function capabilitiesFor(actor, submission) {
     canEditOperational: isStaff,
     canViewOperational: isStaff || actor.role === ROLES.DOCTOR,
     canEditSurgeryDetails: isStaff && isSurgery,
+    canEditDentalDetails: isStaff && isSurgery,
     canEditSkinDetails: isStaff && String(submission.departmentCode || '').toUpperCase() === 'SKIN',
     canViewDepartmentDetails: isStaff || actor.role === ROLES.DOCTOR,
     canViewClinical: actor.role !== ROLES.CLINIC_MANAGER,
@@ -314,7 +317,7 @@ function presentSurgeryDetails(detail) {
 }
 
 async function findOtherDepartmentByCnic(patient) {
-  const otherCode = patient.departmentCode === 'SKIN' ? 'SURGERY' : 'SKIN';
+  const otherCode = patient.departmentCode === 'SKIN' ? 'DENTAL' : 'SKIN';
   if (patient.identity) {
     const identity = await PatientIdentity.findById(patient.identity);
     if (identity?.isActive !== false) {
@@ -392,7 +395,7 @@ export async function getSubmissionDetail(id, actor) {
   const includeClinical = actor.role !== ROLES.CLINIC_MANAGER;
   const [skinDetails, surgeryDetails, documents, prescriptions, remarks, voiceRecordings, history] = await Promise.all([
     submission.departmentCode === 'SKIN' ? SkinSubmissionDetail.findOne({ submission: submission._id }).lean() : null,
-    submission.departmentCode === 'SURGERY' ? SurgerySubmissionDetail.findOne({ submission: submission._id }).lean() : null,
+    isDentalDepartment(submission.departmentCode) ? SurgerySubmissionDetail.findOne({ submission: submission._id }).lean() : null,
     Document.find({
       submission: submission._id,
       ...(actor.role === ROLES.ADMIN ? {} : { isDeleted: false }),
@@ -443,7 +446,7 @@ const CLINIC_ADDRESS = '3rd Floor, Al-Ammar Center, next to Khyber Bank, F-7 Mar
 
 function departmentTitle(code) {
   if (code === 'SKIN') return 'Skin';
-  if (code === 'SURGERY') return 'Surgery';
+  if (code === 'DENTAL' || code === 'SURGERY') return 'Dental';
   return code || 'Department';
 }
 
@@ -922,12 +925,12 @@ export async function updateSkinDetails(id, input, actor, req) {
 
 export async function updateSurgeryDetails(id, input, actor, req) {
   if (![ROLES.ADMIN, ROLES.CLINIC_MANAGER].includes(actor.role)) {
-    throw new ApiError(403, 'You do not have permission to update surgery details');
+    throw new ApiError(403, 'You do not have permission to update dental details');
   }
   const submission = await Submission.findOne({ _id: id, isDeleted: false });
   if (!submission) throw new ApiError(404, 'Submission not found');
-  if (submission.departmentCode !== 'SURGERY') {
-    throw new ApiError(400, 'Surgery details are only available on surgery forms');
+  if (!isDentalDepartment(submission.departmentCode)) {
+    throw new ApiError(400, 'Dental details are only available on dental forms');
   }
 
   let detail = await SurgerySubmissionDetail.findOne({ submission: submission._id });
@@ -945,7 +948,7 @@ export async function updateSurgeryDetails(id, input, actor, req) {
     anyOther: detail.anyOther,
   };
 
-  for (const select of SURGERY_SELECTS) {
+  for (const select of DENTAL_SELECTS) {
     if (!Object.prototype.hasOwnProperty.call(input, select.key)) continue;
     const raw = String(input[select.key] || '').trim();
     if (!raw) {

@@ -34,7 +34,7 @@ export const userCreateSchema = requestSchema({
     username: z.string().trim().regex(/^[a-zA-Z0-9._]{3,30}$/, 'Username must be 3-30 characters').optional(),
     password: passwordSchema,
     fullName: z.string().trim().min(2).max(120),
-    role: z.enum(['ADMIN', 'CLINIC_MANAGER', 'DOCTOR']),
+    role: z.enum(['ADMIN', 'CLINIC_MANAGER', 'DOCTOR', 'RECEPTIONIST']),
     departments: z.array(objectId).max(2).optional(),
     phone: contactNumberSchema.optional(),
     email: z.string().trim().email('Enter a valid email').max(120).optional(),
@@ -46,7 +46,7 @@ export const userUpdateSchema = requestSchema({
   params: z.object({ id: objectId }),
   body: z.object({
     fullName: z.string().trim().min(2).max(120).optional(),
-    role: z.enum(['ADMIN', 'CLINIC_MANAGER', 'DOCTOR']).optional(),
+    role: z.enum(['ADMIN', 'CLINIC_MANAGER', 'DOCTOR', 'RECEPTIONIST']).optional(),
     departments: z.array(objectId).max(2).optional(),
     phone: z.string().max(30).optional(),
     email: z.string().email().optional().or(z.literal('')),
@@ -62,10 +62,10 @@ export const resetPasswordSchema = requestSchema({
 export const userListSchema = requestSchema({
   query: z.object({
     ...paging,
-    role: z.enum(['ADMIN', 'CLINIC_MANAGER', 'DOCTOR']).optional(),
+    role: z.enum(['ADMIN', 'CLINIC_MANAGER', 'DOCTOR', 'RECEPTIONIST']).optional(),
     active: z.enum(['true', 'false']).optional(),
     departmentId: objectId.optional(),
-    departmentCode: z.enum(['SKIN', 'SURGERY']).optional(),
+    departmentCode: z.enum(['SKIN', 'DENTAL', 'SURGERY']).optional(),
   }).strip(),
 });
 
@@ -100,7 +100,7 @@ export const masterCreateSchema = requestSchema({
     type: z.enum(MASTER_TYPE_KEYS),
     label: z.string().trim().min(1).max(120),
     value: z.string().trim().max(80).optional(),
-    departmentCode: z.enum(['SKIN', 'SURGERY']).optional(),
+    departmentCode: z.enum(['SKIN', 'DENTAL', 'SURGERY']).optional(),
     isActive: z.boolean().optional(),
     sortOrder: z.number().int().min(0).max(9999).optional(),
     allowOther: z.boolean().optional(),
@@ -132,7 +132,7 @@ export const masterDeleteSchema = requestSchema({
 
 export const policySchema = requestSchema({
   body: z.object({
-    departmentCode: z.enum(['SKIN', 'SURGERY']),
+    departmentCode: z.enum(['SKIN', 'DENTAL', 'SURGERY']),
     title: z.string().trim().min(2).max(120).optional(),
     items: z.array(z.string().trim().min(3).max(400)).min(1).max(20),
   }).strict(),
@@ -210,14 +210,14 @@ export const skinDetailsUpdateSchema = requestSchema({
 
 export const formFieldListSchema = requestSchema({
   query: z.object({
-    departmentCode: z.enum(['SKIN', 'SURGERY']).optional(),
+    departmentCode: z.enum(['SKIN', 'DENTAL', 'SURGERY']).optional(),
     active: z.enum(['true', 'false']).optional(),
   }).strip(),
 });
 
 export const formFieldCreateSchema = requestSchema({
   body: z.object({
-    departmentCode: z.enum(['SKIN', 'SURGERY']),
+    departmentCode: z.enum(['SKIN', 'DENTAL', 'SURGERY']),
     label: z.string().trim().min(1).max(120),
     key: z.string().trim().max(80).optional(),
     section: z.enum(['identification', 'personal', 'visit', 'details']).optional(),
@@ -256,7 +256,7 @@ export const formFieldDeleteSchema = requestSchema({
 
 export const identifySchema = requestSchema({
   body: z.object({
-    departmentCode: z.enum(['SKIN', 'SURGERY']),
+    departmentCode: z.enum(['SKIN', 'DENTAL', 'SURGERY']),
     fullName: z.string().trim().min(2).max(120),
     contactNumber: z.string().trim().min(7).max(24),
     cnic: z.string().trim().min(6).max(24),
@@ -265,7 +265,7 @@ export const identifySchema = requestSchema({
 
 export const submissionSchema = requestSchema({
   body: z.object({
-    departmentCode: z.enum(['SKIN', 'SURGERY']),
+    departmentCode: z.enum(['SKIN', 'DENTAL', 'SURGERY']),
     mode: z.enum(['new', 'attach']),
     existingPatientId: objectId.optional(),
     acknowledgePhoneConflict: z.boolean().optional(),
@@ -300,7 +300,7 @@ export const submissionSchema = requestSchema({
 export const submissionListSchema = requestSchema({
   query: z.object({
     ...paging,
-    departmentCode: z.enum(['SKIN', 'SURGERY']).optional(),
+    departmentCode: z.enum(['SKIN', 'DENTAL', 'SURGERY']).optional(),
     procedureId: objectId.optional(),
     doctorId: objectId.optional(),
     bookingStatus: z.enum(['BOOKED', 'NOT_BOOKED']).optional(),
@@ -435,7 +435,7 @@ export const correctPatientSchema = requestSchema({
 export const patientListSchema = requestSchema({
   query: z.object({
     ...paging,
-    departmentCode: z.enum(['SKIN', 'SURGERY']).optional(),
+    departmentCode: z.enum(['SKIN', 'DENTAL', 'SURGERY']).optional(),
   }).strip(),
 });
 
@@ -443,7 +443,7 @@ export const catalogListSchema = requestSchema({
   query: z.object({
     active: z.enum(['true', 'false']).optional(),
     departmentId: objectId.optional(),
-    departmentCode: z.enum(['SKIN', 'SURGERY']).optional(),
+    departmentCode: z.enum(['SKIN', 'DENTAL', 'SURGERY']).optional(),
     type: z.enum(MASTER_TYPE_KEYS).optional(),
   }).strip(),
 });

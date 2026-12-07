@@ -34,22 +34,30 @@ export async function ensureFormFields() {
     { key: 'referredBy', isSystem: true },
     { $set: { placeholder: 'Select referral source' } },
   );
-  const surgeryPlaceholders = {
+  const dentalPlaceholders = {
     anesthesiaType: 'Select anesthesia type',
     diet: 'Select diet',
     bloodTestStatus: 'Select blood test status',
-    locationOfSurgery: 'Select location of surgery',
+    locationOfSurgery: 'Select location of procedure',
     mri: 'Select MRI status',
     surgeryCost: 'Enter any amount (not a payment)',
     followUpSessions: 'Select follow-up sessions',
     anyOther: 'Any other notes',
   };
-  for (const [key, placeholder] of Object.entries(surgeryPlaceholders)) {
+  for (const [key, placeholder] of Object.entries(dentalPlaceholders)) {
     await FormField.updateMany(
-      { departmentCode: 'SURGERY', key, isSystem: true },
-      { $set: { placeholder } },
+      { departmentCode: { $in: ['DENTAL', 'SURGERY'] }, key, isSystem: true },
+      { $set: { placeholder, departmentCode: 'DENTAL' } },
     );
   }
+  await FormField.updateMany(
+    { departmentCode: 'DENTAL', key: 'surgeryCost', isSystem: true },
+    { $set: { label: 'Dental cost' } },
+  );
+  await FormField.updateMany(
+    { departmentCode: 'DENTAL', key: 'locationOfSurgery', isSystem: true },
+    { $set: { label: 'Location of procedure' } },
+  );
 }
 
 export async function listFormFields(query = {}) {

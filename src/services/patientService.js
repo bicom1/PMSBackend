@@ -19,12 +19,14 @@ import { writeAudit } from './auditService.js';
 import { assertCanAccessPatient } from './accessService.js';
 import { applyUnread, markRecordOpened, openedIdSet } from './recordViewService.js';
 import { AUDIT, BOOKING_STATUS, DEPARTMENT_CODES, GENDERS, ROLES } from '../constants/index.js';
+import { isDentalDepartment, normalizeDepartmentCode } from '../utils/departments.js';
 
 export async function nextPatientCode(departmentCode, session) {
-  const prefix = DEPARTMENT_CODES[departmentCode]?.prefix;
+  const code = normalizeDepartmentCode(departmentCode);
+  const prefix = DEPARTMENT_CODES[code]?.prefix;
   if (!prefix) throw new ApiError(400, 'Unsupported department');
   const counter = await PatientIdCounter.findOneAndUpdate(
-    { departmentCode },
+    { departmentCode: code },
     { $inc: { sequence: 1 } },
     mongoOpts(session, { new: true, upsert: true, setDefaultsOnInsert: true }),
   );
@@ -123,10 +125,10 @@ function assertDemographics(patient) {
 }
 
 export async function identifyPatient(input, actor) {
-  if (![ROLES.ADMIN, ROLES.CLINIC_MANAGER].includes(actor.role)) {
+  if (![ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.RECEPTIONIST, 'PUBLIC_QR'].includes(actor?.role)) {
     throw new ApiError(403, 'You do not have permission to identify patients');
   }
-  const department = await Department.findOne({ code: input.departmentCode, isActive: true });
+  const department = await Department.findOne({ code: normalizeDepartmentCode(input.departmentCode), isActive: true });
   if (!department) throw new ApiError(400, 'Department not found');
   const normalizedPhone = normalizePhone(input.contactNumber);
   const cnicDigits = normalizeCnic(input.cnic);
@@ -277,7 +279,7 @@ export async function preparePatientForSubmission(payload, department, actor, se
 }
 
 async function writeLink(skin, surgery, actor, session, req, method, reason) {
-  if (skin.departmentCode !== 'SKIN' || surgery.departmentCode !== 'SURGERY') {
+  if (skin.departmentCode !== 'SKIN' || surgery.departmentCode !== 'DENTAL') {
     throw new ApiError(400, 'Link a Skin record with a Surgery record');
   }
   if (skin.identity && surgery.identity && String(skin.identity) !== String(surgery.identity)) {
@@ -341,7 +343,7 @@ export async function maybeLinkFromRegistration(patient, analysis, payload, acto
   if (!other) return null;
   if (patient.identity && other.identity && String(patient.identity) === String(other.identity)) return null;
   const skin = patient.departmentCode === 'SKIN' ? patient : other;
-  const surgery = patient.departmentCode === 'SURGERY' ? patient : other;
+  const surgery = patient.departmentCode === 'DENTAL' ? patient : other;
   return writeLink(skin, surgery, actor, session, req, 'CNIC_MATCH', 'Same CNIC across departments during registration');
 }
 
@@ -523,7 +525,7 @@ export async function getPatient(id, actor) {
     }
   }
   if (!linked && patient.cnicHash) {
-    const otherCode = patient.departmentCode === 'SKIN' ? 'SURGERY' : 'SKIN';
+    const otherCode = patient.departmentCode === 'SKIN' ? 'DENTAL' : 'SKIN';
     const candidates = await Patient.find({
       isDeleted: false,
       cnicHash: patient.cnicHash,

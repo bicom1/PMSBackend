@@ -3,7 +3,7 @@ import mongoose from 'mongoose';
 import { requireAuth, authorize } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { uploadPdfs, uploadVoiceAudio } from '../middleware/upload.js';
-import { ROLES } from '../constants/index.js';
+import { INTAKE_STAFF_ROLES, ROLES } from '../constants/index.js';
 import * as auth from '../controllers/authController.js';
 import * as users from '../controllers/userController.js';
 import * as catalog from '../controllers/catalogController.js';
@@ -12,9 +12,12 @@ import * as patients from '../controllers/patientController.js';
 import * as submissions from '../controllers/submissionController.js';
 import * as voice from '../controllers/voiceController.js';
 import * as reports from '../controllers/reportController.js';
+import * as publicIntake from '../controllers/publicIntakeController.js';
 import * as schemas from '../validators/schemas.js';
+import { authLimiter } from '../middleware/rateLimiter.js';
 
 const staff = [ROLES.ADMIN, ROLES.CLINIC_MANAGER];
+const intakeStaff = [...INTAKE_STAFF_ROLES];
 const clinicalReaders = [ROLES.ADMIN, ROLES.DOCTOR];
 const remarkReaders = [ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.DOCTOR];
 
@@ -43,7 +46,13 @@ export function registerRoutes(app) {
   authRouter.post('/change-password', requireAuth, validate(schemas.changePasswordSchema), auth.changePassword);
   app.use('/api/auth', authRouter);
 
-  app.get('/api/directory/doctors', requireAuth, authorize(ROLES.ADMIN, ROLES.CLINIC_MANAGER), validate(schemas.userListSchema), users.doctors);
+  const publicRouter = Router();
+  publicRouter.get('/intake/:departmentCode', publicIntake.bundle);
+  publicRouter.post('/intake/identify', authLimiter, validate(schemas.identifySchema), publicIntake.identify);
+  publicRouter.post('/intake', authLimiter, validate(schemas.submissionSchema), publicIntake.submit);
+  app.use('/api/public', publicRouter);
+
+  app.get('/api/directory/doctors', requireAuth, authorize(ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.RECEPTIONIST), validate(schemas.userListSchema), users.doctors);
 
   const userRouter = Router();
   userRouter.use(requireAuth, authorize(ROLES.ADMIN));
@@ -64,7 +73,7 @@ export function registerRoutes(app) {
   catalogRouter.post('/master-data', requireAuth, authorize(ROLES.ADMIN, ROLES.CLINIC_MANAGER), validate(schemas.masterCreateSchema), catalog.createMaster);
   catalogRouter.patch('/master-data/:id', requireAuth, authorize(ROLES.ADMIN, ROLES.CLINIC_MANAGER), validate(schemas.masterUpdateSchema), catalog.updateMaster);
   catalogRouter.delete('/master-data/:id', requireAuth, authorize(ROLES.ADMIN, ROLES.CLINIC_MANAGER), validate(schemas.masterDeleteSchema), catalog.deleteMaster);
-  catalogRouter.get('/form-fields', requireAuth, authorize(ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.DOCTOR), validate(schemas.formFieldListSchema), formFields.list);
+  catalogRouter.get('/form-fields', requireAuth, authorize(ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.DOCTOR, ROLES.RECEPTIONIST), validate(schemas.formFieldListSchema), formFields.list);
   catalogRouter.post('/form-fields', requireAuth, authorize(ROLES.ADMIN, ROLES.CLINIC_MANAGER), validate(schemas.formFieldCreateSchema), formFields.create);
   catalogRouter.patch('/form-fields/:id', requireAuth, authorize(ROLES.ADMIN, ROLES.CLINIC_MANAGER), validate(schemas.formFieldUpdateSchema), formFields.update);
   catalogRouter.delete('/form-fields/:id', requireAuth, authorize(ROLES.ADMIN, ROLES.CLINIC_MANAGER), validate(schemas.formFieldDeleteSchema), formFields.remove);
@@ -77,7 +86,7 @@ export function registerRoutes(app) {
 
   const patientRouter = Router();
   patientRouter.use(requireAuth);
-  patientRouter.post('/identify', authorize(...staff), validate(schemas.identifySchema), patients.identify);
+  patientRouter.post('/identify', authorize(...intakeStaff), validate(schemas.identifySchema), patients.identify);
   patientRouter.get('/', validate(schemas.patientListSchema), patients.list);
   patientRouter.post('/link', authorize(...staff), validate(schemas.linkSchema), patients.link);
   patientRouter.post('/merge', authorize(ROLES.ADMIN), validate(schemas.mergeSchema), patients.merge);
@@ -89,7 +98,7 @@ export function registerRoutes(app) {
 
   const submissionRouter = Router();
   submissionRouter.use(requireAuth);
-  submissionRouter.post('/', authorize(...staff), validate(schemas.submissionSchema), submissions.create);
+  submissionRouter.post('/', authorize(...intakeStaff), validate(schemas.submissionSchema), submissions.create);
   submissionRouter.get('/', validate(schemas.submissionListSchema), submissions.list);
   submissionRouter.get('/:id/history.pdf', authorize(...staff), validate(schemas.idSchema), submissions.historyPdf);
   submissionRouter.get('/:id', validate(schemas.idSchema), submissions.detail);
@@ -97,6 +106,7 @@ export function registerRoutes(app) {
   submissionRouter.patch('/:id/doctor', authorize(...staff), validate(schemas.reassignSchema), submissions.reassign);
   submissionRouter.patch('/:id/visit', authorize(...staff), validate(schemas.visitUpdateSchema), submissions.visit);
   submissionRouter.patch('/:id/surgery-details', authorize(...staff), validate(schemas.surgeryDetailsUpdateSchema), submissions.surgeryDetails);
+  submissionRouter.patch('/:id/dental-details', authorize(...staff), validate(schemas.surgeryDetailsUpdateSchema), submissions.dentalDetails);
   submissionRouter.patch('/:id/skin-details', authorize(...staff), validate(schemas.skinDetailsUpdateSchema), submissions.skinDetails);
   submissionRouter.patch('/:id/consultation', authorize(...staff), validate(schemas.consultationSchema), submissions.consultation);
   submissionRouter.patch('/:id/operational-remark', authorize(...staff), validate(schemas.remarkTextSchema), submissions.operationalRemark);
@@ -120,6 +130,7 @@ export function registerRoutes(app) {
 
   app.get('/api/inbox', requireAuth, authorize(...staff), submissions.inbox);
   app.get('/api/manager/dashboard', requireAuth, authorize(...staff), submissions.managerHome);
+  app.get('/api/reception/dashboard', requireAuth, authorize(ROLES.RECEPTIONIST), submissions.receptionistHome);
   app.get('/api/admin/dashboard', requireAuth, authorize(ROLES.ADMIN), submissions.adminHome);
 
   app.post('/api/prescriptions/:id/versions', requireAuth, authorize(ROLES.DOCTOR), validate(schemas.prescriptionSchema), submissions.versionPrescription);

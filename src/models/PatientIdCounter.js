@@ -2,7 +2,7 @@ import mongoose from 'mongoose';
 
 const counterSchema = new mongoose.Schema(
   {
-    departmentCode: { type: String, enum: ['SKIN', 'SURGERY'], required: true, unique: true },
+    departmentCode: { type: String, enum: ['SKIN', 'DENTAL', 'SURGERY'], required: true, unique: true },
     sequence: { type: Number, default: 0 },
   },
   { timestamps: true, collection: 'patientIdCounters' },

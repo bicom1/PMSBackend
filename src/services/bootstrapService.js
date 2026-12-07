@@ -6,15 +6,31 @@ import { PolicyVersion } from '../models/PolicyVersion.js';
 import { POLICY_DEPARTMENTS, POLICY_ITEMS } from '../constants/index.js';
 import { INTAKE_OPTIONS, SKIN_PROCEDURES, SURGERY_PROCEDURES } from '../constants/intakeOptions.js';
 import { ensureFormFields } from './formFieldService.js';
+import { migrateSurgeryToDental } from './migrateSurgeryToDental.js';
+
+const DENTAL_PROCEDURES = SURGERY_PROCEDURES;
 
 export async function ensureClinicFoundation() {
+  await migrateSurgeryToDental();
   await ensureFormFields();
   const departments = [
     { code: 'SKIN', name: 'Skin Department', patientIdPrefix: 'SKN', description: 'Skin department intake.' },
-    { code: 'SURGERY', name: 'Surgery Department', patientIdPrefix: 'SRG', description: 'Surgery department intake.' },
+    { code: 'DENTAL', name: 'Dental Department', patientIdPrefix: 'DNT', description: 'Dental department intake.' },
   ];
   for (const department of departments) {
-    await Department.updateOne({ code: department.code }, { $setOnInsert: department }, { upsert: true });
+    await Department.updateOne(
+      { code: department.code },
+      {
+        $set: {
+          name: department.name,
+          patientIdPrefix: department.patientIdPrefix,
+          description: department.description,
+          isActive: true,
+        },
+        $setOnInsert: { code: department.code },
+      },
+      { upsert: true },
+    );
   }
 
   for (const item of INTAKE_OPTIONS) {
@@ -26,10 +42,10 @@ export async function ensureClinicFoundation() {
   }
 
   const skin = await Department.findOne({ code: 'SKIN' });
-  const surgery = await Department.findOne({ code: 'SURGERY' });
+  const dental = await Department.findOne({ code: 'DENTAL' });
   const procedureSets = [
     [skin, 'SKIN', SKIN_PROCEDURES],
-    [surgery, 'SURGERY', SURGERY_PROCEDURES],
+    [dental, 'DENTAL', DENTAL_PROCEDURES],
   ];
   for (const [department, departmentCode, names] of procedureSets) {
     if (!department) continue;

@@ -46,6 +46,21 @@ export const PERMISSIONS = {
     reports: true,
     exportClinical: true,
   },
+  [ROLES.RECEPTIONIST]: {
+    createIntake: true,
+    viewSubmissions: false,
+    manageBooking: false,
+    operationalRemarks: false,
+    uploadDocuments: false,
+    viewDocuments: false,
+    viewClinical: false,
+    writeClinical: false,
+    manageUsers: false,
+    manageMasterData: false,
+    viewAudit: false,
+    reports: false,
+    exportClinical: false,
+  },
 };
 
 export function can(role, permission) {

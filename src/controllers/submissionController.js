@@ -145,6 +145,14 @@ export const managerHome = asyncHandler(async (req, res) => {
   res.json({ success: true, data: await dashboard.managerDashboard(req.user) });
 });
 
+export const receptionistHome = asyncHandler(async (req, res) => {
+  res.json({ success: true, data: await dashboard.receptionistDashboard(req.user) });
+});
+
+export const dentalDetails = asyncHandler(async (req, res) => {
+  res.json({ success: true, data: await submissions.updateSurgeryDetails(req.params.id, req.body, req.user, req) });
+});
+
 export const doctorHome = asyncHandler(async (req, res) => {
   res.json({ success: true, data: await dashboard.doctorDashboard(req.user) });
 });

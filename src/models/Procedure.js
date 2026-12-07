@@ -4,7 +4,7 @@ const schema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true },
     department: { type: mongoose.Schema.Types.ObjectId, ref: 'Department', required: true },
-    departmentCode: { type: String, enum: ['SKIN', 'SURGERY'], required: true },
+    departmentCode: { type: String, enum: ['SKIN', 'DENTAL', 'SURGERY'], required: true },
     description: { type: String, default: '' },
     isActive: { type: Boolean, default: true },
     provisional: { type: Boolean, default: true },

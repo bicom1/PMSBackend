@@ -2,7 +2,7 @@ import mongoose from 'mongoose';
 
 const schema = new mongoose.Schema(
   {
-    departmentCode: { type: String, enum: ['SKIN', 'SURGERY'], required: true },
+    departmentCode: { type: String, enum: ['SKIN', 'DENTAL', 'SURGERY'], required: true },
     key: { type: String, required: true, trim: true },
     label: { type: String, required: true, trim: true },
     section: {

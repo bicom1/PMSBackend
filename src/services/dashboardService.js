@@ -23,12 +23,33 @@ async function departmentBreakdown() {
     Patient.aggregate([{ $match: { isDeleted: false } }, { $group: { _id: '$departmentCode', count: { $sum: 1 } } }]),
     Submission.aggregate([{ $match: { isDeleted: false } }, { $group: { _id: { department: '$departmentCode', status: '$bookingStatus' }, count: { $sum: 1 } } }]),
   ]);
-  return ['SKIN', 'SURGERY'].map((code) => ({
+  return ['SKIN', 'DENTAL'].map((code) => ({
     department: code,
     patients: patients.find((item) => item._id === code)?.count || 0,
     booked: submissions.find((item) => item._id.department === code && item._id.status === 'BOOKED')?.count || 0,
     notBooked: submissions.find((item) => item._id.department === code && item._id.status === 'NOT_BOOKED')?.count || 0,
   }));
+}
+
+export async function receptionistDashboard(actor) {
+  if (actor.role !== ROLES.RECEPTIONIST) {
+    throw new ApiError(403, 'You do not have permission to view this dashboard');
+  }
+  const today = clinicToday();
+  const [todayRegistrations, totalSubmissions, recent] = await Promise.all([
+    Submission.countDocuments({ isDeleted: false, formDate: today }),
+    Submission.countDocuments({ isDeleted: false }),
+    Submission.find({ isDeleted: false }).sort({ createdAt: -1 }).limit(8).lean(),
+  ]);
+  return {
+    todayRegistrations,
+    totalSubmissions,
+    recent: recent.map(presentSubmission),
+    departments: [
+      { code: 'SKIN', label: 'Skin', path: '/reception/patients/new/skin' },
+      { code: 'DENTAL', label: 'Dental', path: '/reception/patients/new/dental' },
+    ],
+  };
 }
 
 export async function managerDashboard(actor) {

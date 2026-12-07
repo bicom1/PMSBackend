@@ -6,7 +6,7 @@ const notificationSchema = new mongoose.Schema(
     submission: { type: mongoose.Schema.Types.ObjectId, ref: 'Submission', required: true },
     patientCode: { type: String, required: true },
     patientName: { type: String, required: true },
-    departmentCode: { type: String, enum: ['SKIN', 'SURGERY'], required: true },
+    departmentCode: { type: String, enum: ['SKIN', 'DENTAL', 'SURGERY'], required: true },
     title: { type: String, required: true },
     message: { type: String, required: true },
     readAt: { type: Date, default: null },

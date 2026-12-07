@@ -2,12 +2,16 @@ export const ROLES = {
   ADMIN: 'ADMIN',
   CLINIC_MANAGER: 'CLINIC_MANAGER',
   DOCTOR: 'DOCTOR',
+  RECEPTIONIST: 'RECEPTIONIST',
 };
 
 export const DEPARTMENT_CODES = {
   SKIN: { code: 'SKIN', prefix: 'SKN', name: 'Skin Department' },
-  SURGERY: { code: 'SURGERY', prefix: 'SRG', name: 'Surgery Department' },
+  DENTAL: { code: 'DENTAL', prefix: 'DNT', name: 'Dental Department' },
 };
+
+/** @deprecated Use DEPARTMENT_CODES.DENTAL — kept for legacy imports during migration. */
+DEPARTMENT_CODES.SURGERY = DEPARTMENT_CODES.DENTAL;
 
 export const BOOKING_STATUS = {
   BOOKED: 'BOOKED',
@@ -37,6 +41,7 @@ export const AUDIT = {
   DOCTOR_REASSIGNED: 'DOCTOR_REASSIGNED',
   VISIT_DETAILS_UPDATED: 'VISIT_DETAILS_UPDATED',
   SURGERY_DETAILS_UPDATED: 'SURGERY_DETAILS_UPDATED',
+  DENTAL_DETAILS_UPDATED: 'DENTAL_DETAILS_UPDATED',
   SKIN_DETAILS_UPDATED: 'SKIN_DETAILS_UPDATED',
   OPERATIONAL_REMARK_UPDATED: 'OPERATIONAL_REMARK_UPDATED',
   CONSULTATION_STATUS_CHANGED: 'CONSULTATION_STATUS_CHANGED',
@@ -66,13 +71,13 @@ export const MASTER_TYPES = [
   { type: 'CITY', label: 'Cities', description: 'City dropdown options on the patient form' },
   { type: 'REFERRAL_SOURCE', label: 'Referral sources', description: 'Referred-by dropdown options on the patient form' },
   { type: 'REMARK_CATEGORY', label: 'Remark categories', description: 'Clinical remark categories' },
-  { type: 'ANESTHESIA_TYPE', label: 'Anesthesia types', description: 'Surgery form anesthesia dropdown' },
-  { type: 'DIET', label: 'Diet options', description: 'Surgery form diet dropdown' },
-  { type: 'BLOOD_TEST_STATUS', label: 'Blood test statuses', description: 'Surgery form blood test dropdown' },
-  { type: 'SURGERY_LOCATION', label: 'Surgery locations', description: 'Location of surgery dropdown' },
-  { type: 'MRI_STATUS', label: 'MRI statuses', description: 'Surgery form MRI dropdown' },
+  { type: 'ANESTHESIA_TYPE', label: 'Anesthesia types', description: 'Dental form anesthesia dropdown' },
+  { type: 'DIET', label: 'Diet options', description: 'Dental form diet dropdown' },
+  { type: 'BLOOD_TEST_STATUS', label: 'Blood test statuses', description: 'Dental form blood test dropdown' },
+  { type: 'SURGERY_LOCATION', label: 'Dental locations', description: 'Location of dental procedure dropdown' },
+  { type: 'MRI_STATUS', label: 'MRI statuses', description: 'Dental form MRI dropdown' },
   { type: 'SKIN_FIELD', label: 'Skin custom fields', description: 'Extra fields on the Skin patient form' },
-  { type: 'SURGERY_FIELD', label: 'Surgery custom fields', description: 'Extra fields on the Surgery patient form' },
+  { type: 'DENTAL_FIELD', label: 'Dental custom fields', description: 'Extra fields on the Dental patient form' },
 ];
 
 export const MASTER_TYPE_KEYS = MASTER_TYPES.map((item) => item.type);
@@ -83,24 +88,30 @@ export const POLICY_ITEMS = [
   'CNIC is mandatory at the time of registration.',
   'Follow-up appointments should be booked beforehand.',
   'Blood tests, labs and 30% to 50% advance are mandatory as per surgeon and anesthetist requirement.',
-  'Cancellation of surgery will result in zero refund of the advance.',
+  'Cancellation of the dental procedure will result in zero refund of the advance.',
 ];
 
 export const POLICY_DEPARTMENTS = [
   { code: 'SKIN', key: 'PATIENT_ACK_SKIN', title: 'Skin policy acknowledgement' },
-  { code: 'SURGERY', key: 'PATIENT_ACK_SURGERY', title: 'Surgery policy acknowledgement' },
+  { code: 'DENTAL', key: 'PATIENT_ACK_DENTAL', title: 'Dental policy acknowledgement' },
 ];
 
 export function policyKeyForDepartment(departmentCode) {
-  const match = POLICY_DEPARTMENTS.find((item) => item.code === departmentCode);
+  const code = departmentCode === 'SURGERY' ? 'DENTAL' : departmentCode;
+  const match = POLICY_DEPARTMENTS.find((item) => item.code === code);
   if (!match) throw new Error(`Unknown policy department: ${departmentCode}`);
   return match.key;
 }
 
-export const SURGERY_SELECTS = [
+export const DENTAL_SELECTS = [
   { key: 'anesthesiaType', type: 'ANESTHESIA_TYPE', label: 'Anesthesia Type' },
   { key: 'diet', type: 'DIET', label: 'Diet' },
   { key: 'bloodTestStatus', type: 'BLOOD_TEST_STATUS', label: 'Blood Test Status' },
-  { key: 'locationOfSurgery', type: 'SURGERY_LOCATION', label: 'Location of Surgery' },
+  { key: 'locationOfSurgery', type: 'SURGERY_LOCATION', label: 'Location of Procedure' },
   { key: 'mri', type: 'MRI_STATUS', label: 'MRI' },
 ];
+
+/** @deprecated Use DENTAL_SELECTS */
+export const SURGERY_SELECTS = DENTAL_SELECTS;
+
+export const INTAKE_STAFF_ROLES = [ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.RECEPTIONIST];

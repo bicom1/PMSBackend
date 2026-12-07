@@ -19,7 +19,7 @@ const schema = new mongoose.Schema(
     doctorName: { type: String, required: true },
     patientCode: { type: String, required: true },
     patientName: { type: String, default: '' },
-    departmentCode: { type: String, enum: ['SKIN', 'SURGERY'], required: true },
+    departmentCode: { type: String, enum: ['SKIN', 'DENTAL', 'SURGERY'], required: true },
     status: {
       type: String,
       enum: ['recording', 'paused', 'uploading', 'ready', 'failed'],

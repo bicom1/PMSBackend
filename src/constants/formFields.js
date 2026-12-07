@@ -33,19 +33,19 @@ const shared = (departmentCode) => [
   field(departmentCode, { key: 'formDate', label: 'Form date', section: 'visit', fieldType: 'date', required: false, sortOrder: 40, placeholder: 'Visit date' }),
 ];
 
-const surgeryDetails = [
-  field('SURGERY', { key: 'anesthesiaType', label: 'Anesthesia type', section: 'details', fieldType: 'select', optionsSource: 'ANESTHESIA_TYPE', allowCustom: true, sortOrder: 10, placeholder: 'Select anesthesia type' }),
-  field('SURGERY', { key: 'diet', label: 'Diet', section: 'details', fieldType: 'select', optionsSource: 'DIET', allowCustom: true, sortOrder: 20, placeholder: 'Select diet' }),
-  field('SURGERY', { key: 'bloodTestStatus', label: 'Blood test status', section: 'details', fieldType: 'select', optionsSource: 'BLOOD_TEST_STATUS', allowCustom: true, sortOrder: 30, placeholder: 'Select blood test status' }),
-  field('SURGERY', { key: 'locationOfSurgery', label: 'Location of surgery', section: 'details', fieldType: 'select', optionsSource: 'SURGERY_LOCATION', allowCustom: true, sortOrder: 40, placeholder: 'Select location of surgery' }),
-  field('SURGERY', { key: 'mri', label: 'MRI', section: 'details', fieldType: 'select', optionsSource: 'MRI_STATUS', allowCustom: true, sortOrder: 50, placeholder: 'Select MRI status' }),
-  field('SURGERY', { key: 'surgeryCost', label: 'Surgery cost', section: 'details', fieldType: 'number', sortOrder: 60, placeholder: 'Enter any amount (not a payment)' }),
-  field('SURGERY', { key: 'followUpSessions', label: 'Follow-up sessions', section: 'details', fieldType: 'select', optionsSource: 'FOLLOW_UP', allowCustom: true, sortOrder: 70, placeholder: 'Select follow-up sessions' }),
-  field('SURGERY', { key: 'anyOther', label: 'Any other', section: 'details', fieldType: 'textarea', sortOrder: 80, placeholder: 'Any other notes' }),
+const dentalDetails = [
+  field('DENTAL', { key: 'anesthesiaType', label: 'Anesthesia type', section: 'details', fieldType: 'select', optionsSource: 'ANESTHESIA_TYPE', allowCustom: true, sortOrder: 10, placeholder: 'Select anesthesia type' }),
+  field('DENTAL', { key: 'diet', label: 'Diet', section: 'details', fieldType: 'select', optionsSource: 'DIET', allowCustom: true, sortOrder: 20, placeholder: 'Select diet' }),
+  field('DENTAL', { key: 'bloodTestStatus', label: 'Blood test status', section: 'details', fieldType: 'select', optionsSource: 'BLOOD_TEST_STATUS', allowCustom: true, sortOrder: 30, placeholder: 'Select blood test status' }),
+  field('DENTAL', { key: 'locationOfSurgery', label: 'Location of procedure', section: 'details', fieldType: 'select', optionsSource: 'SURGERY_LOCATION', allowCustom: true, sortOrder: 40, placeholder: 'Select location of procedure' }),
+  field('DENTAL', { key: 'mri', label: 'MRI', section: 'details', fieldType: 'select', optionsSource: 'MRI_STATUS', allowCustom: true, sortOrder: 50, placeholder: 'Select MRI status' }),
+  field('DENTAL', { key: 'surgeryCost', label: 'Dental cost', section: 'details', fieldType: 'number', sortOrder: 60, placeholder: 'Enter any amount (not a payment)' }),
+  field('DENTAL', { key: 'followUpSessions', label: 'Follow-up sessions', section: 'details', fieldType: 'select', optionsSource: 'FOLLOW_UP', allowCustom: true, sortOrder: 70, placeholder: 'Select follow-up sessions' }),
+  field('DENTAL', { key: 'anyOther', label: 'Any other', section: 'details', fieldType: 'textarea', sortOrder: 80, placeholder: 'Any other notes' }),
 ];
 
 export const DEFAULT_FORM_FIELDS = [
   ...shared('SKIN'),
-  ...shared('SURGERY'),
-  ...surgeryDetails,
+  ...shared('DENTAL'),
+  ...dentalDetails,
 ];
