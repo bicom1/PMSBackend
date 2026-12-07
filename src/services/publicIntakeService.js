@@ -14,6 +14,8 @@ import { ROLES } from '../constants/index.js';
 const QR_USERNAME = 'qr.intake';
 const QR_EMAIL = 'qr-intake@internal.local';
 let cachedActor = null;
+const bundleCache = new Map();
+const BUNDLE_TTL_MS = 60_000;
 
 /** Persistent system user so public QR submissions satisfy required createdBy/acknowledgedBy. */
 export async function ensureQrIntakeActor() {
@@ -48,6 +50,9 @@ export async function getPublicIntakeBundle(rawCode) {
   if (!['SKIN', 'DENTAL'].includes(departmentCode)) {
     throw new ApiError(400, 'Choose Skin or Dental');
   }
+  const hit = bundleCache.get(departmentCode);
+  if (hit && Date.now() - hit.savedAt < BUNDLE_TTL_MS) return hit.data;
+
   const department = await Department.findOne({ code: departmentCode, isActive: true }).lean();
   if (!department) throw new ApiError(404, 'Department not found');
 
@@ -74,7 +79,7 @@ export async function getPublicIntakeBundle(rawCode) {
   // Patients fill personal fields via QR; visit fields stay staff-only.
   const formFields = (fields || []).filter((field) => field.section !== 'visit');
 
-  return {
+  const data = {
     department: {
       id: department._id,
       code: department.code,
@@ -99,6 +104,8 @@ export async function getPublicIntakeBundle(rawCode) {
       departments: [{ id: department._id, code: department.code }],
     })),
   };
+  bundleCache.set(departmentCode, { savedAt: Date.now(), data });
+  return data;
 }
 
 export async function identifyPublicPatient(body) {

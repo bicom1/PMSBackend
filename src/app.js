@@ -1,4 +1,5 @@
 import express from 'express';
+import compression from 'compression';
 import helmet from 'helmet';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
@@ -28,6 +29,7 @@ export function createApp() {
   app.set('trust proxy', 1);
   app.set('query parser', 'simple');
   app.disable('x-powered-by');
+  app.use(compression({ threshold: 512 }));
   app.use(helmet());
   app.use(cors({
     origin(origin, callback) {

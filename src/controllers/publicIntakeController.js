@@ -2,6 +2,7 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import * as publicIntake from '../services/publicIntakeService.js';
 
 export const bundle = asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
   res.json({ success: true, data: await publicIntake.getPublicIntakeBundle(req.params.departmentCode) });
 });
 
