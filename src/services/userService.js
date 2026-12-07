@@ -61,7 +61,9 @@ export async function createUser(input, actor, req) {
   if (actor?.role !== ROLES.ADMIN) throw new ApiError(403, 'Only an administrator can create accounts');
   const email = input.email ? String(input.email).trim().toLowerCase() : '';
   if (!email) throw new ApiError(400, 'Email is required');
-  if (!input.phone) throw new ApiError(400, 'Contact number is required');
+  if (input.role !== ROLES.RECEPTIONIST && !input.phone) {
+    throw new ApiError(400, 'Contact number is required');
+  }
   const username = input.username
     ? String(input.username).trim().toLowerCase()
     : await uniqueUsernameFromEmail(email);
