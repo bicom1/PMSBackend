@@ -97,7 +97,6 @@ export async function updateUser(id, input, actor, req) {
   if (!user) throw new ApiError(404, 'User not found');
   const previous = { fullName: user.fullName, role: user.role, isActive: user.isActive, phone: user.phone, email: user.email };
   if (input.fullName) user.fullName = input.fullName.trim();
-  if (input.phone !== undefined) user.phone = input.phone;
   if (input.email !== undefined) user.email = input.email;
   if (input.role) user.role = input.role;
   if (input.role || input.departments) {

@@ -36,7 +36,6 @@ export const userCreateSchema = requestSchema({
     fullName: z.string().trim().min(2).max(120),
     role: z.enum(['ADMIN', 'CLINIC_MANAGER', 'DOCTOR', 'RECEPTIONIST']),
     departments: z.array(objectId).max(2).optional(),
-    phone: z.string().max(30).optional(),
     email: z.string().trim().email('Enter a valid email').max(120).optional(),
     isActive: z.boolean().optional(),
   }).strip(),
@@ -48,10 +47,9 @@ export const userUpdateSchema = requestSchema({
     fullName: z.string().trim().min(2).max(120).optional(),
     role: z.enum(['ADMIN', 'CLINIC_MANAGER', 'DOCTOR', 'RECEPTIONIST']).optional(),
     departments: z.array(objectId).max(2).optional(),
-    phone: z.string().max(30).optional(),
     email: z.string().email().optional().or(z.literal('')),
     isActive: z.boolean().optional(),
-  }).strict(),
+  }).strip(),
 });
 
 export const resetPasswordSchema = requestSchema({
