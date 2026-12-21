@@ -13,7 +13,9 @@ export const COOKIE = 'cpms_refresh';
 export const BCRYPT_ROUNDS = process.env.NODE_ENV === 'test' ? 4 : 12;
 
 async function viewUser(user) {
-  const departments = await Department.find({ _id: { $in: user.departments || [] } }).select('name code');
+  const ids = user.departments || [];
+  if (!ids.length) return presentUser(user, []);
+  const departments = await Department.find({ _id: { $in: ids } }).select('name code').lean();
   return presentUser(user, departments);
 }
 
@@ -108,9 +110,9 @@ export async function login({ email, password }, req, res) {
   user.lockUntil = null;
   if (!Array.isArray(user.refreshTokens)) user.refreshTokens = [];
   const tokens = await issueTokens(user);
-  await user.save();
+  const [presented] = await Promise.all([viewUser(user), user.save()]);
   setRefreshCookie(res, tokens.refreshToken);
-  return { accessToken: tokens.accessToken, user: await viewUser(user) };
+  return { accessToken: tokens.accessToken, user: presented };
 }
 
 export async function refreshSession(token, res) {
@@ -137,9 +139,9 @@ export async function refreshSession(token, res) {
   existing.revokedAt = new Date();
   const tokens = await issueTokens(user);
   existing.replacedBy = sha256(tokens.refreshToken);
-  await user.save();
+  const [presented] = await Promise.all([viewUser(user), user.save()]);
   setRefreshCookie(res, tokens.refreshToken);
-  return { accessToken: tokens.accessToken, user: await viewUser(user) };
+  return { accessToken: tokens.accessToken, user: presented };
 }
 
 export async function logout(token, res) {
