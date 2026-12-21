@@ -12,9 +12,8 @@ import * as patients from '../controllers/patientController.js';
 import * as submissions from '../controllers/submissionController.js';
 import * as voice from '../controllers/voiceController.js';
 import * as reports from '../controllers/reportController.js';
-import * as publicIntake from '../controllers/publicIntakeController.js';
 import * as schemas from '../validators/schemas.js';
-import { authLimiter, publicIntakeLimiter } from '../middleware/rateLimiter.js';
+import { authLimiter } from '../middleware/rateLimiter.js';
 
 const staff = [ROLES.ADMIN, ROLES.CLINIC_MANAGER];
 const intakeStaff = [...INTAKE_STAFF_ROLES];
@@ -45,12 +44,6 @@ export function registerRoutes(app) {
   authRouter.get('/me', requireAuth, auth.me);
   authRouter.post('/change-password', requireAuth, validate(schemas.changePasswordSchema), auth.changePassword);
   app.use('/api/auth', authRouter);
-
-  const publicRouter = Router();
-  publicRouter.get('/intake/:departmentCode', publicIntake.bundle);
-  publicRouter.post('/intake/identify', publicIntakeLimiter, validate(schemas.identifySchema), publicIntake.identify);
-  publicRouter.post('/intake', publicIntakeLimiter, validate(schemas.submissionSchema), publicIntake.submit);
-  app.use('/api/public', publicRouter);
 
   app.get('/api/directory/doctors', requireAuth, authorize(ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.RECEPTIONIST), validate(schemas.userListSchema), users.doctors);
 

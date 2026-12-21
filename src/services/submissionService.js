@@ -55,7 +55,7 @@ async function assertChoice(type, value, label) {
 }
 
 export async function createSubmission(payload, actor, req) {
-  if (!INTAKE_STAFF_ROLES.includes(actor.role) && actor.role !== 'PUBLIC_QR') {
+  if (!INTAKE_STAFF_ROLES.includes(actor.role)) {
     throw new ApiError(403, 'You do not have permission to register patients');
   }
   const result = await withTransaction(async (session) => {
