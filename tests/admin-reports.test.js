@@ -28,17 +28,29 @@ describe('administration, audit, and reports', () => {
       password: 'Doctor@12345',
       fullName: 'New Doctor',
       email: 'dr.new@clinic.test',
-      phone: '03001234567',
       role: 'DOCTOR',
       departments: [String(fx.departments.skin._id)],
     });
     expect(created.status).toBe(201);
+    const receptionist = await request(app).post('/api/users').set('Authorization', `Bearer ${admin}`).send({
+      password: 'Desk@12345',
+      fullName: 'New Receptionist',
+      email: 'desk.new@clinic.test',
+      role: 'RECEPTIONIST',
+    });
+    expect(receptionist.status).toBe(201);
+    const manager = await request(app).post('/api/users').set('Authorization', `Bearer ${admin}`).send({
+      password: 'Manager@12345',
+      fullName: 'New Manager',
+      email: 'manager.new@clinic.test',
+      role: 'CLINIC_MANAGER',
+    });
+    expect(manager.status).toBe(201);
     const duplicate = await request(app).post('/api/users').set('Authorization', `Bearer ${admin}`).send({
       username: 'dr.new',
       password: 'Doctor@12345',
       fullName: 'New Doctor',
       email: 'dr.other@clinic.test',
-      phone: '03001234568',
       role: 'DOCTOR',
       departments: [String(fx.departments.skin._id)],
     });

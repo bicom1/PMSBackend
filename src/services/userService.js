@@ -74,7 +74,7 @@ export async function createUser(input, actor, req) {
     fullName: input.fullName.trim(),
     role: input.role,
     departments: input.role === ROLES.DOCTOR ? departments : [],
-    phone: input.phone || '',
+    phone: '',
     email,
     isActive: input.isActive !== false,
     createdBy: actor._id,
