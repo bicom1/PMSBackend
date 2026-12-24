@@ -56,7 +56,7 @@ export function applyUnread(items, opened, idField = 'id') {
 export async function listUnreadSubmissions(_actor) {
   const filter = { isDeleted: false, ...staffUnreadFilter };
   const [items, unread] = await Promise.all([
-    Submission.find(filter).sort({ createdAt: -1 }).limit(50).select('patientCode patientName departmentCode createdAt staffReviewedAt').lean(),
+    Submission.find(filter).sort({ createdAt: -1 }).limit(50).select('patientCode patientName departmentCode createdAt staffReviewedAt formDate referredBy referredByLabel referredByOther').lean(),
     Submission.countDocuments(filter),
   ]);
   return {
@@ -67,6 +67,8 @@ export async function listUnreadSubmissions(_actor) {
       patientCode: item.patientCode,
       patientName: item.patientName,
       departmentCode: item.departmentCode,
+      formDate: item.formDate || '',
+      referredBy: item.referredByOther || item.referredByLabel || item.referredBy || '',
       title: 'Unread record',
       message: `${item.patientName} (${item.patientCode}) has not been opened by admin or clinic manager yet.`,
       readAt: null,

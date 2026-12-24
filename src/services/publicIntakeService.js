@@ -104,8 +104,6 @@ export async function getPublicIntakeBundle(rawCode) {
 
   const formFields = (fields || []).filter((field) => (
     field.key !== 'doctorId'
-    && field.key !== 'referredBy'
-    && field.key !== 'formDate'
     && String(field.label || '').trim().toLowerCase() !== 'xyz'
     && field.key !== 'xyz'
   ));

@@ -4,6 +4,8 @@ import { Department } from '../src/models/Department.js';
 import { PolicyNote } from '../src/models/PolicyNote.js';
 import { PolicyVersion } from '../src/models/PolicyVersion.js';
 import { POLICY_ITEMS } from '../src/constants/index.js';
+import { clinicToday } from '../src/utils/dates.js';
+import { ensureFormFields } from '../src/services/formFieldService.js';
 
 let app;
 let helpers;
@@ -30,6 +32,7 @@ beforeEach(async () => {
   await dentalPolicy.save();
   fx.dental = dental;
   fx.dentalPolicyVersion = dentalPolicyVersion;
+  await ensureFormFields();
 });
 
 describe('public QR intake', () => {
@@ -38,7 +41,8 @@ describe('public QR intake', () => {
     expect(skin.status).toBe(200);
     expect(skin.body.data.department.code).toBe('SKIN');
     expect((skin.body.data.formFields || []).some((field) => field.key === 'doctorId')).toBe(false);
-    expect((skin.body.data.formFields || []).some((field) => field.key === 'referredBy' || field.key === 'formDate')).toBe(false);
+    expect((skin.body.data.formFields || []).some((field) => field.key === 'referredBy')).toBe(true);
+    expect((skin.body.data.formFields || []).some((field) => field.key === 'formDate')).toBe(true);
     expect((skin.body.data.formFields || []).some((field) => field.key === 'xyz')).toBe(false);
 
     const surgery = await request(app).get('/api/public/intake/SURGERY');
@@ -62,11 +66,23 @@ describe('public QR intake', () => {
           contactNumber: '03001234567',
           cnic: '3520212345671',
         },
-        visit: {},
+        visit: { referredBy: 'walk_in', formDate: clinicToday() },
       });
     expect(created.status).toBe(201);
     expect(created.body.data.patient.patientCode).toMatch(/^SKN-/);
     expect(created.body.data.patient.departmentCode).toBe('SKIN');
+    expect(created.body.data.submission.referredBy).toBe('walk_in');
+    expect(created.body.data.submission.formDate).toBe(clinicToday());
+
+    const token = await helpers.tokenFor(app, 'admin');
+    const inbox = await request(app)
+      .get('/api/inbox')
+      .set('Authorization', `Bearer ${token}`);
+    expect(inbox.status).toBe(200);
+    const attention = (inbox.body.data.items || []).find((item) => item.patientCode === created.body.data.patient.patientCode);
+    expect(attention).toBeTruthy();
+    expect(attention.referredBy).toBe('Walk-in');
+    expect(attention.formDate).toBe(clinicToday());
   });
 
   it('locks a Surgery scan to the Dental form', async () => {
