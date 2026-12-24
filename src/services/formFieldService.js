@@ -29,8 +29,12 @@ export async function ensureFormFields() {
     { $set: { isActive: false, placeholder: 'Select doctor' } },
   );
   await FormField.updateMany(
-    { key: 'procedureId', isSystem: true },
+    { key: 'procedureId', isSystem: true, departmentCode: { $ne: 'SKIN' } },
     { $set: { label: 'Procedure', placeholder: 'Select procedure' } },
+  );
+  await FormField.updateMany(
+    { key: 'procedureId', isSystem: true, departmentCode: 'SKIN' },
+    { $set: { label: 'Treatment', placeholder: 'Select treatment' } },
   );
   await FormField.updateMany(
     { $or: [{ key: 'xyz' }, { label: { $regex: '^xyz$', $options: 'i' } }] },

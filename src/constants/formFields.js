@@ -28,7 +28,15 @@ const shared = (departmentCode) => [
   field(departmentCode, { key: 'city', label: 'City', section: 'personal', fieldType: 'select', optionsSource: 'CITY', required: true, allowCustom: true, sortOrder: 80 }),
   field(departmentCode, { key: 'address', label: 'Address', section: 'personal', fieldType: 'text', required: true, sortOrder: 90 }),
   field(departmentCode, { key: 'doctorId', label: 'Doctor', section: 'visit', fieldType: 'doctor', required: false, sortOrder: 10, placeholder: 'Select doctor' }),
-  field(departmentCode, { key: 'procedureId', label: 'Procedure', section: 'visit', fieldType: 'procedure', required: false, sortOrder: 20, placeholder: 'Select procedure' }),
+  field(departmentCode, {
+    key: 'procedureId',
+    label: departmentCode === 'SKIN' ? 'Treatment' : 'Procedure',
+    section: 'visit',
+    fieldType: 'procedure',
+    required: false,
+    sortOrder: 20,
+    placeholder: departmentCode === 'SKIN' ? 'Select treatment' : 'Select procedure',
+  }),
   field(departmentCode, { key: 'referredBy', label: 'Referred by', section: 'visit', fieldType: 'select', optionsSource: 'REFERRAL_SOURCE', required: false, allowCustom: true, sortOrder: 30, placeholder: 'Select referral source' }),
   field(departmentCode, { key: 'formDate', label: 'Form date', section: 'visit', fieldType: 'date', required: false, sortOrder: 40, placeholder: 'Visit date' }),
 ];

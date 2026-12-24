@@ -26,7 +26,28 @@ const bloodTests = ['Pending', 'Done', 'Normal', 'Abnormal', 'Not Required'];
 const locations = ['OT-1', 'OT-2', 'Procedure Room', 'Clinic Room', 'Day Care'];
 const mri = ['Not Required', 'Advised', 'Pending', 'Done'];
 
-export const SKIN_PROCEDURES = ['Consultation', 'Follow-up visit', 'Acne treatment', 'Scar treatment', 'Laser session', 'Facial', 'Other'];
+export const SKIN_PROCEDURES = [
+  'Botox',
+  'Thread lift',
+  'Hydra facial',
+  'Korean glass',
+  'Tattoo removal',
+  'CO2 laser',
+  'PRP',
+  'PRF',
+  'Microneedling',
+  'Laser hair removal',
+  'Mesotherapy',
+  'Peels',
+  'Dermal Fillers',
+  'Body fillers',
+  'Exosomes',
+  'HIFU',
+  'Skin booster',
+  'Whitening injections',
+  'Immunity booster',
+  'Pico laser',
+];
 export const SURGERY_PROCEDURES = ['Consultation', 'Follow-up visit', 'Minor procedure', 'Day-care surgery', 'Major surgery', 'Other'];
 
 export const INTAKE_OPTIONS = [

@@ -481,9 +481,9 @@ export async function listPatients(query, actor) {
   }
   if (actor.role === ROLES.DOCTOR) {
     const ownIds = await Submission.find({
-      doctor: actor._id,
       bookingStatus: BOOKING_STATUS.BOOKED,
       isDeleted: false,
+      $or: [{ doctor: actor._id }, { doctors: actor._id }],
     }).distinct('patient');
     const patients = await Patient.find({ _id: { $in: ownIds } }).select('identity');
     const identityIds = patients.map((patient) => patient.identity).filter(Boolean);

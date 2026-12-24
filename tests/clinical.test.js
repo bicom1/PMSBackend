@@ -47,6 +47,9 @@ describe('booking, doctor access, clinical records, and documents', () => {
     expect(mine.body.items[0].patientCode).toBe('SKN-000001');
     const visible = await request(app).get(`/api/submissions/${id}`).set('Authorization', `Bearer ${skinDoctor}`);
     expect(visible.status).toBe(200);
+    expect(visible.body.data.history).toEqual([]);
+    const managerHistory = await request(app).get(`/api/submissions/${id}`).set('Authorization', `Bearer ${manager}`);
+    expect(managerHistory.body.data.history.length).toBeGreaterThan(0);
     const completedWhileUnbooked = await request(app).patch(`/api/doctor/patients/${id}/consultation`).set('Authorization', `Bearer ${skinDoctor}`).send({ status: 'COMPLETED' });
     expect(completedWhileUnbooked.status).toBe(200);
     expect(completedWhileUnbooked.body.data.consultationStatus).toBe('COMPLETED');
@@ -92,6 +95,22 @@ describe('booking, doctor access, clinical records, and documents', () => {
     const viaVisit = await request(app).patch(`/api/submissions/${id}/visit`).set('Authorization', `Bearer ${manager}`).send({ doctorId: fx.users.bothDoctor._id });
     expect(viaVisit.status).toBe(200);
     expect(viaVisit.body.data.doctorName).toBe('Both Doctor');
+    const multi = await request(app).patch(`/api/submissions/${id}/doctor`).set('Authorization', `Bearer ${manager}`).send({
+      doctorIds: [fx.users.skinDoctor._id, fx.users.bothDoctor._id],
+      reason: 'Shared care',
+    });
+    expect(multi.status).toBe(200);
+    expect(multi.body.data.doctorIds.map(String).sort()).toEqual([String(fx.users.skinDoctor._id), String(fx.users.bothDoctor._id)].sort());
+    expect(multi.body.data.doctorName).toContain('Skin Doctor');
+    expect(multi.body.data.doctorName).toContain('Both Doctor');
+    const bothDoctor = await helpers.tokenFor(app, 'dr.both');
+    const skinVisible = await request(app).get(`/api/submissions/${id}`).set('Authorization', `Bearer ${skinDoctor}`);
+    const bothVisible = await request(app).get(`/api/submissions/${id}`).set('Authorization', `Bearer ${bothDoctor}`);
+    expect(skinVisible.status).toBe(200);
+    expect(bothVisible.status).toBe(200);
+    expect(bothVisible.body.data.capabilities.canEditClinical).toBe(true);
+    const bothList = await request(app).get('/api/doctor/patients').set('Authorization', `Bearer ${bothDoctor}`);
+    expect(bothList.body.items.some((item) => String(item.id) === String(id))).toBe(true);
     const audit = await AuditLog.findOne({ action: 'DOCTOR_REASSIGNED' });
     expect(audit).toBeTruthy();
     expect(JSON.stringify(audit)).not.toMatch(/42101/);
@@ -103,7 +122,7 @@ describe('booking, doctor access, clinical records, and documents', () => {
     await request(app).patch(`/api/submissions/${surgery.body.data.submission.id}/booking`).set('Authorization', `Bearer ${manager}`).send({ status: 'BOOKED' });
     const detail = await request(app).get(`/api/doctor/patients/${surgery.body.data.submission.id}`).set('Authorization', `Bearer ${surgeryDoctor}`);
     expect(detail.status).toBe(200);
-    expect(detail.body.data.history.some((group) => group.patientCode === 'SKN-000001')).toBe(true);
+    expect(detail.body.data.history).toEqual([]);
     const denied = await request(app).get(`/api/submissions/${skin.body.data.submission.id}`).set('Authorization', `Bearer ${surgeryDoctor}`);
     expect(denied.status).toBe(403);
     const stranger = await request(app).get(`/api/submissions/${surgery.body.data.submission.id}`).set('Authorization', `Bearer ${skinDoctor}`);

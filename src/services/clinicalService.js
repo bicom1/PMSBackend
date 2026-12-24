@@ -5,7 +5,7 @@ import { RemarkVersion } from '../models/RemarkVersion.js';
 import { MasterData } from '../models/MasterData.js';
 import { ApiError } from '../utils/ApiError.js';
 import { clinicToday, isIsoDate } from '../utils/dates.js';
-import { assertAssignedDoctor, assertCanWriteClinicalRemark, getSubmissionForActor } from './accessService.js';
+import { assertAssignedDoctor, assertCanWriteClinicalRemark, doctorIsAssigned, getSubmissionForActor } from './accessService.js';
 import { writeAudit } from './auditService.js';
 import { AUDIT, ROLES } from '../constants/index.js';
 import PDFDocument from 'pdfkit';
@@ -14,8 +14,7 @@ import { Patient } from '../models/Patient.js';
 
 function canEditPrescription(actor, submission, prescription) {
   return actor.role === ROLES.DOCTOR
-    && submission.doctor
-    && String(submission.doctor) === String(actor._id)
+    && doctorIsAssigned(actor, submission)
     && String(prescription.doctor) === String(actor._id)
     && String(prescription.submission) === String(submission._id);
 }
@@ -61,7 +60,7 @@ export async function loadRemarks(submissionIds, actor, anchorSubmission) {
       && String(remark.doctor) === String(actor._id)
       && String(remark.submission) === String(anchorSubmission._id)
       && (
-        (actor.role === ROLES.DOCTOR && anchorSubmission.doctor && String(anchorSubmission.doctor) === String(actor._id))
+        (actor.role === ROLES.DOCTOR && doctorIsAssigned(actor, anchorSubmission))
         || actor.role === ROLES.CLINIC_MANAGER
       )
     ),
@@ -213,7 +212,7 @@ export async function addRemarkVersion(remarkId, input, actor, req) {
   const managerOwnsRemark = actor.role === ROLES.CLINIC_MANAGER && String(remark.doctor) === String(actor._id);
   const doctorOwnsRemark = actor.role === ROLES.DOCTOR
     && String(remark.doctor) === String(actor._id)
-    && String(submission.doctor) === String(actor._id)
+    && doctorIsAssigned(actor, submission)
     && submission.bookingStatus === 'BOOKED';
   if (!managerOwnsRemark && !doctorOwnsRemark) {
     throw new ApiError(403, 'Historical clinical remarks from another doctor are read-only');

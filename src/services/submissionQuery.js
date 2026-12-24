@@ -2,6 +2,7 @@ import { DoctorRemark } from '../models/DoctorRemark.js';
 import { escapeRegex } from '../utils/strings.js';
 import { normalizePhone } from '../utils/phone.js';
 import { ROLES } from '../constants/index.js';
+import { assignedToDoctorFilter } from './accessService.js';
 
 export async function buildSubmissionFilter(query, actor) {
   const filter = { isDeleted: false };
@@ -9,7 +10,9 @@ export async function buildSubmissionFilter(query, actor) {
   if (query.procedureId) {
     filter.$and = [...(filter.$and || []), { $or: [{ procedure: query.procedureId }, { procedures: query.procedureId }] }];
   }
-  if (query.doctorId) filter.doctor = query.doctorId;
+  if (query.doctorId) {
+    filter.$and = [...(filter.$and || []), assignedToDoctorFilter(query.doctorId)];
+  }
   if (query.bookingStatus) filter.bookingStatus = query.bookingStatus;
   if (query.referredBy) filter.referredBy = query.referredBy;
   if (query.patientCode) filter.patientCode = new RegExp(escapeRegex(query.patientCode.trim()), 'i');

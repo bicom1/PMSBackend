@@ -71,7 +71,15 @@ export function presentSubmission(submission) {
       ? submission.procedureNames.join(', ')
       : submission.procedureName,
     doctorId: submission.doctor,
-    doctorName: submission.doctorName,
+    doctorIds: (submission.doctors && submission.doctors.length)
+      ? submission.doctors
+      : (submission.doctor ? [submission.doctor] : []),
+    doctorName: (submission.doctorNames && submission.doctorNames.length)
+      ? submission.doctorNames.join(', ')
+      : submission.doctorName,
+    doctorNames: (submission.doctorNames && submission.doctorNames.length)
+      ? submission.doctorNames
+      : (submission.doctorName ? [submission.doctorName] : []),
     formDate: submission.formDate,
     submissionDate: submission.createdAt,
     weightKg: submission.weightKg,

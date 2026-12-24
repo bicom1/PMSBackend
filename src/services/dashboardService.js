@@ -9,6 +9,7 @@ import { BOOKING_STATUS, CONSULTATION_STATUS, ROLES } from '../constants/index.j
 import { listNotifications } from './notificationService.js';
 import { applyUnread, openedIdSet, staffReviewedIdSet } from './recordViewService.js';
 import { formScanStats } from './registrationFormService.js';
+import { assignedToDoctorFilter } from './accessService.js';
 
 async function recentWithUnread(recent, actor) {
   const presented = recent.map(presentSubmission);
@@ -89,8 +90,8 @@ export async function doctorDashboard(actor) {
   const today = clinicToday();
   const assigned = {
     isDeleted: false,
-    doctor: actor._id,
     department: { $in: actor.departments || [] },
+    ...assignedToDoctorFilter(actor._id),
   };
   const booked = { ...assigned, bookingStatus: BOOKING_STATUS.BOOKED };
   const [myPatients, totalBooked, todaysPatients, pendingConsultations, completedConsultations, recent, notices, formScans] = await Promise.all([

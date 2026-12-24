@@ -19,7 +19,7 @@ import { presentPatient, presentSubmission } from '../utils/presenters.js';
 import { getCurrentPolicy } from './catalogService.js';
 import { maybeLinkFromRegistration, preparePatientForSubmission } from './patientService.js';
 import { buildSubmissionFilter } from './submissionQuery.js';
-import { assertCanAccessPatient, getSubmissionForActor } from './accessService.js';
+import { assignedDoctorIds, assignedToDoctorFilter, assertCanAccessPatient, doctorIsAssigned, getSubmissionForActor } from './accessService.js';
 import { loadPrescriptions, loadRemarks } from './clinicalService.js';
 import { writeAudit } from './auditService.js';
 import { markSubmissionNotificationsRead, notifyDoctorOfPatient } from './notificationService.js';
@@ -80,6 +80,51 @@ function applyProcedures(submission, procedures) {
   submission.procedureName = procedures.map((item) => item.name).join(', ');
 }
 
+function selectedDoctorIds(visit = {}) {
+  if (Array.isArray(visit.doctorIds)) {
+    return [...new Set(visit.doctorIds.map((id) => String(id)).filter(Boolean))];
+  }
+  if (visit.doctorId) return [String(visit.doctorId)];
+  return [];
+}
+
+function sameIdList(left = [], right = []) {
+  if (left.length !== right.length) return false;
+  const other = new Set(right.map(String));
+  return left.every((id) => other.has(String(id)));
+}
+
+async function resolveDoctors(departmentId, ids, session) {
+  if (!ids.length) return [];
+  const found = await withSession(
+    User.find({ _id: { $in: ids }, role: ROLES.DOCTOR, isActive: true, departments: departmentId }),
+    session,
+  );
+  if (found.length !== ids.length) throw new ApiError(400, 'Doctor is not assigned to this department');
+  const byId = new Map(found.map((item) => [String(item._id), item]));
+  return ids.map((id) => byId.get(String(id)));
+}
+
+function applyDoctors(submission, doctors) {
+  submission.doctors = doctors.map((item) => item._id);
+  submission.doctorNames = doctors.map((item) => item.fullName);
+  submission.doctor = doctors[0]?._id || null;
+  submission.doctorName = doctors.map((item) => item.fullName).join(', ');
+}
+
+function hasAssignedDoctor(submission) {
+  return assignedDoctorIds(submission).length > 0;
+}
+
+async function notifyAssignedDoctors(submission, assignedBy, reason, onlyIds = null) {
+  const ids = (onlyIds || assignedDoctorIds(submission)).map(String);
+  if (!ids.length) return;
+  const doctors = await User.find({ _id: { $in: ids }, role: ROLES.DOCTOR, isActive: true });
+  for (const doctor of doctors) {
+    await notifyDoctorOfPatient({ doctor, submission, assignedBy, reason });
+  }
+}
+
 export async function createSubmission(payload, actor, req) {
   if (!INTAKE_STAFF_ROLES.includes(actor.role) && actor.role !== 'PUBLIC_QR') {
     throw new ApiError(403, 'You do not have permission to register patients');
@@ -88,19 +133,10 @@ export async function createSubmission(payload, actor, req) {
     const departmentCode = normalizeDepartmentCode(payload.departmentCode);
     const department = await withSession(Department.findOne({ code: departmentCode, isActive: true }), session);
     if (!department) throw new ApiError(400, 'Department not found');
-    const doctorId = payload.visit.doctorId || null;
     const procedures = await resolveProcedures(department._id, selectedProcedureIds(payload.visit), session);
     const procedure = procedures[0] || null;
-    let doctor = null;
-    if (doctorId) {
-      doctor = await withSession(User.findOne({
-        _id: doctorId,
-        role: ROLES.DOCTOR,
-        isActive: true,
-        departments: department._id,
-      }), session);
-      if (!doctor) throw new ApiError(400, 'Doctor is not assigned to this department');
-    }
+    const doctors = await resolveDoctors(department._id, selectedDoctorIds(payload.visit), session);
+    const doctor = doctors[0] || null;
     const formDate = payload.visit.formDate || clinicToday();
     if (!isIsoDate(formDate) || formDate > clinicToday()) {
       throw new ApiError(400, 'Form date cannot be in the future');
@@ -142,7 +178,9 @@ export async function createSubmission(payload, actor, req) {
       procedures: procedures.map((item) => item._id),
       procedureNames: procedures.map((item) => item.name),
       doctor: doctor?._id || null,
-      doctorName: doctor?.fullName || '',
+      doctorName: doctors.map((item) => item.fullName).join(', '),
+      doctors: doctors.map((item) => item._id),
+      doctorNames: doctors.map((item) => item.fullName),
       formDate,
       weightKg: payload.visit.weightKg ?? null,
       heightCm: payload.visit.heightCm ?? null,
@@ -152,9 +190,9 @@ export async function createSubmission(payload, actor, req) {
       referredByOther: payload.visit.referredByOther?.trim() || '',
       bookingStatus: BOOKING_STATUS.NOT_BOOKED,
       consultationStatus: CONSULTATION_STATUS.PENDING,
-      doctorHistory: doctor ? [{
+      doctorHistory: doctors.length ? [{
         toDoctor: doctor._id,
-        toDoctorName: doctor.fullName,
+        toDoctorName: doctors.map((item) => item.fullName).join(', '),
         at: new Date(),
         by: actor._id,
         byName: actor.fullName,
@@ -184,7 +222,7 @@ export async function createSubmission(payload, actor, req) {
         patientCode: prepared.patient.patientCode,
         departmentCode: department.code,
         procedure: procedure?.name || '',
-        doctor: doctor?.fullName || '',
+        doctor: doctors.map((item) => item.fullName).join(', '),
         returningPatient: !prepared.created,
       },
       req,
@@ -193,8 +231,8 @@ export async function createSubmission(payload, actor, req) {
       submission: presentSubmission(submission),
       patient: presentPatient(prepared.patient, { includeCnic: true }),
       returningPatient: !prepared.created,
-      _notify: doctor ? {
-        doctorId: doctor._id,
+      _notify: doctors.length ? {
+        doctorIds: doctors.map((item) => item._id),
         submission: {
           _id: submission._id,
           patientCode: submission.patientCode,
@@ -205,15 +243,7 @@ export async function createSubmission(payload, actor, req) {
     };
   });
   if (result?._notify) {
-    const doctor = await User.findById(result._notify.doctorId);
-    if (doctor) {
-      await notifyDoctorOfPatient({
-        doctor,
-        submission: result._notify.submission,
-        assignedBy: actor.fullName,
-        reason: 'assigned',
-      });
-    }
+    await notifyAssignedDoctors(result._notify.submission, actor.fullName, 'assigned', result._notify.doctorIds);
     delete result._notify;
   }
   return result;
@@ -268,9 +298,7 @@ async function saveSurgeryDetails(submissionId, details, session) {
 }
 
 function capabilitiesFor(actor, submission) {
-  const assignedDoctor = actor.role === ROLES.DOCTOR
-    && submission.doctor
-    && String(submission.doctor) === String(actor._id);
+  const assignedDoctor = actor.role === ROLES.DOCTOR && doctorIsAssigned(actor, submission);
   const isSurgery = isDentalDepartment(submission.departmentCode);
   const isStaff = [ROLES.ADMIN, ROLES.CLINIC_MANAGER].includes(actor.role);
   return {
@@ -317,8 +345,11 @@ async function linkedVisitFor(patient) {
     patientCode: other.patientCode,
     departmentCode: other.departmentCode,
     submissionId: otherSubmission._id,
-    doctorId: otherSubmission.doctor || null,
-    doctorName: otherSubmission.doctorName || '',
+      doctorId: otherSubmission.doctor || null,
+      doctorIds: assignedDoctorIds(otherSubmission),
+      doctorName: (otherSubmission.doctorNames && otherSubmission.doctorNames.length)
+        ? otherSubmission.doctorNames.join(', ')
+        : (otherSubmission.doctorName || ''),
     procedure: otherSubmission.procedureName || '',
     formDate: otherSubmission.formDate || '',
     bookingStatus: otherSubmission.bookingStatus,
@@ -430,7 +461,7 @@ export async function getSubmissionDetail(id, actor) {
     includePrescriptions ? loadPrescriptions([submission._id], actor, submission) : [],
     includeDoctorRemarks ? loadRemarks([submission._id], actor, submission) : [],
     listVoiceRecordings(submission._id, actor),
-    historyFor(patient, submission, actor),
+    actor.role === ROLES.DOCTOR ? Promise.resolve([]) : historyFor(patient, submission, actor),
   ]);
   const linkedVisit = [ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.DOCTOR].includes(actor.role)
     ? await linkedVisitFor(patient)
@@ -696,7 +727,7 @@ export async function listMyPatients(query, actor) {
   const { page, limit, skip } = parsePaging(query);
   const scoped = { ...query, doctorId: undefined };
   const filter = await buildSubmissionFilter(scoped, actor);
-  filter.doctor = actor._id;
+  filter.$and = [...(filter.$and || []), assignedToDoctorFilter(actor._id)];
   filter.department = { $in: actor.departments || [] };
   const sort = parseSort(query, ['formDate', 'createdAt', 'patientName', 'patientCode'], 'formDate');
   const [items, total] = await Promise.all([
@@ -712,7 +743,7 @@ export async function updateBooking(id, input, actor, req) {
   }
   const submission = await Submission.findOne({ _id: id, isDeleted: false });
   if (!submission) throw new ApiError(404, 'Submission not found');
-  if (input.status === BOOKING_STATUS.BOOKED && !submission.doctor) {
+  if (input.status === BOOKING_STATUS.BOOKED && !hasAssignedDoctor(submission)) {
     throw new ApiError(400, 'Assign a doctor before marking the visit as booked');
   }
   const from = submission.bookingStatus;
@@ -732,8 +763,7 @@ export async function updateBooking(id, input, actor, req) {
     });
     await submission.save();
     if (input.status === BOOKING_STATUS.BOOKED) {
-      const doctor = await User.findById(submission.doctor);
-      if (doctor) await notifyDoctorOfPatient({ doctor, submission, assignedBy: actor.fullName });
+      await notifyAssignedDoctors(submission, actor.fullName, 'booked');
     }
     await writeAudit({
       actor,
@@ -754,36 +784,42 @@ export async function reassignDoctor(id, input, actor, req) {
   if (![ROLES.ADMIN, ROLES.CLINIC_MANAGER].includes(actor.role)) {
     throw new ApiError(403, 'You do not have permission to reassign the doctor');
   }
-  const doctor = await User.findOne({ _id: input.doctorId, role: ROLES.DOCTOR, isActive: true, departments: submission.department });
-  if (!doctor) throw new ApiError(400, 'Doctor is not assigned to this department');
-  if (String(doctor._id) === String(submission.doctor)) return presentSubmission(submission);
-  const previous = { doctorId: submission.doctor, doctorName: submission.doctorName };
+  const nextIds = selectedDoctorIds(input);
+  if (!nextIds.length) throw new ApiError(400, 'Select at least one doctor');
+  const doctors = await resolveDoctors(submission.department, nextIds);
+  const previousIds = assignedDoctorIds(submission).map(String);
+  if (sameIdList(previousIds, nextIds)) return presentSubmission(submission);
+  const previous = {
+    doctorId: submission.doctor,
+    doctorIds: previousIds,
+    doctorName: submission.doctorName,
+  };
+  const addedIds = nextIds.filter((id) => !previousIds.includes(String(id)));
   submission.doctorHistory.push({
     fromDoctor: submission.doctor,
     fromDoctorName: submission.doctorName,
-    toDoctor: doctor._id,
-    toDoctorName: doctor.fullName,
+    toDoctor: doctors[0]._id,
+    toDoctorName: doctors.map((item) => item.fullName).join(', '),
     at: new Date(),
     by: actor._id,
     byName: actor.fullName,
     reason: input.reason || '',
   });
-  submission.doctor = doctor._id;
-  submission.doctorName = doctor.fullName;
+  applyDoctors(submission, doctors);
   await submission.save();
-  await notifyDoctorOfPatient({
-    doctor,
+  await notifyAssignedDoctors(
     submission,
-    assignedBy: actor.fullName,
-    reason: previous.doctorId ? 'reassigned' : 'assigned',
-  });
+    actor.fullName,
+    previousIds.length ? 'reassigned' : 'assigned',
+    addedIds.length ? addedIds : nextIds,
+  );
   await writeAudit({
     actor,
     action: AUDIT.DOCTOR_REASSIGNED,
     entityType: 'Submission',
     entityId: submission._id,
     previousValue: previous,
-    newValue: { doctorName: doctor.fullName, reason: input.reason || '' },
+    newValue: { doctorName: submission.doctorName, doctorIds: nextIds, reason: input.reason || '' },
     req,
   });
   return presentSubmission(submission);
@@ -810,13 +846,14 @@ export async function updateVisitDetails(id, input, actor, req) {
     applyProcedures(submission, procedures);
   }
 
-  if (Object.prototype.hasOwnProperty.call(input, 'doctorId')) {
-    const doctorId = input.doctorId || null;
-    if (!doctorId) {
+  if (Object.prototype.hasOwnProperty.call(input, 'doctorIds') || Object.prototype.hasOwnProperty.call(input, 'doctorId')) {
+    const nextIds = selectedDoctorIds(input);
+    const previousIds = assignedDoctorIds(submission).map(String);
+    if (!nextIds.length) {
       if (submission.bookingStatus === BOOKING_STATUS.BOOKED) {
         throw new ApiError(400, 'Assign a doctor before marking the visit as booked');
       }
-      if (submission.doctor) {
+      if (previousIds.length) {
         submission.doctorHistory.push({
           fromDoctor: submission.doctor,
           fromDoctorName: submission.doctorName,
@@ -828,34 +865,27 @@ export async function updateVisitDetails(id, input, actor, req) {
           reason: 'Cleared from visit details',
         });
       }
-      submission.doctor = null;
-      submission.doctorName = '';
-    } else if (String(doctorId) !== String(submission.doctor || '')) {
-      const doctor = await User.findOne({
-        _id: doctorId,
-        role: ROLES.DOCTOR,
-        isActive: true,
-        departments: submission.department,
-      });
-      if (!doctor) throw new ApiError(400, 'Doctor is not assigned to this department');
+      applyDoctors(submission, []);
+    } else if (!sameIdList(previousIds, nextIds)) {
+      const doctors = await resolveDoctors(submission.department, nextIds);
+      const addedIds = nextIds.filter((id) => !previousIds.includes(String(id)));
       submission.doctorHistory.push({
         fromDoctor: submission.doctor,
         fromDoctorName: submission.doctorName,
-        toDoctor: doctor._id,
-        toDoctorName: doctor.fullName,
+        toDoctor: doctors[0]._id,
+        toDoctorName: doctors.map((item) => item.fullName).join(', '),
         at: new Date(),
         by: actor._id,
         byName: actor.fullName,
         reason: input.reason || 'Updated from visit details',
       });
-      submission.doctor = doctor._id;
-      submission.doctorName = doctor.fullName;
-      await notifyDoctorOfPatient({
-        doctor,
+      applyDoctors(submission, doctors);
+      await notifyAssignedDoctors(
         submission,
-        assignedBy: actor.fullName,
-        reason: previous.doctorId ? 'reassigned' : 'assigned',
-      });
+        actor.fullName,
+        previousIds.length ? 'reassigned' : 'assigned',
+        addedIds.length ? addedIds : nextIds,
+      );
     }
   }
 
@@ -1047,9 +1077,7 @@ export async function updateOperationalRemark(id, text, actor, req) {
 
 export async function updateConsultation(id, status, actor, req) {
   const submission = await getSubmissionForActor(actor, id);
-  const assignedDoctor = actor.role === ROLES.DOCTOR
-    && submission.doctor
-    && String(submission.doctor) === String(actor._id);
+  const assignedDoctor = actor.role === ROLES.DOCTOR && doctorIsAssigned(actor, submission);
   const staff = actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER;
   if (!assignedDoctor && !staff) {
     throw new ApiError(403, 'Only the assigned doctor, clinic manager, or admin can update consultation status');

@@ -52,6 +52,8 @@ const submissionSchema = new mongoose.Schema(
     procedureNames: { type: [String], default: [] },
     doctor: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     doctorName: { type: String, default: '' },
+    doctors: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }], default: [] },
+    doctorNames: { type: [String], default: [] },
     formDate: { type: String, required: true },
     weightKg: { type: Number, default: null },
     heightCm: { type: Number, default: null },
@@ -86,6 +88,7 @@ const submissionSchema = new mongoose.Schema(
 
 submissionSchema.index({ department: 1, bookingStatus: 1, formDate: -1 });
 submissionSchema.index({ doctor: 1, bookingStatus: 1, formDate: -1 });
+submissionSchema.index({ doctors: 1, bookingStatus: 1, formDate: -1 });
 submissionSchema.index({ patient: 1, createdAt: -1 });
 submissionSchema.index({ procedure: 1, formDate: -1 });
 submissionSchema.index({ formDate: -1, departmentCode: 1, bookingStatus: 1 });

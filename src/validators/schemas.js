@@ -165,6 +165,7 @@ const visitBody = z.object({
   referredBy: z.string().trim().max(80).optional().or(z.literal('')),
   referredByOther: z.string().max(120).optional(),
   doctorId: objectId.optional().or(z.literal('')).or(z.null()),
+  doctorIds: z.array(objectId).max(20).optional(),
   procedureId: objectId.optional().or(z.literal('')).or(z.null()),
   procedureIds: z.array(objectId).max(20).optional(),
   formDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')),
@@ -174,6 +175,7 @@ export const visitUpdateSchema = requestSchema({
   params: z.object({ id: objectId }),
   body: z.object({
     doctorId: objectId.optional().or(z.literal('')).or(z.null()),
+    doctorIds: z.array(objectId).max(20).optional(),
     procedureId: objectId.optional().or(z.literal('')).or(z.null()),
     procedureIds: z.array(objectId).max(20).optional(),
     referredBy: z.string().trim().max(80).optional().or(z.literal('')),
@@ -340,9 +342,12 @@ export const bookingSchema = requestSchema({
 export const reassignSchema = requestSchema({
   params: z.object({ id: objectId }),
   body: z.object({
-    doctorId: objectId,
+    doctorId: objectId.optional(),
+    doctorIds: z.array(objectId).min(1).max(20).optional(),
     reason: z.string().max(400).optional(),
-  }).strict(),
+  }).strict().refine((body) => Boolean(body.doctorId) || (Array.isArray(body.doctorIds) && body.doctorIds.length > 0), {
+    message: 'Select at least one doctor',
+  }),
 });
 
 export const remarkTextSchema = requestSchema({

@@ -8,6 +8,7 @@ import { INTAKE_OPTIONS, SKIN_PROCEDURES, SURGERY_PROCEDURES } from '../constant
 import { ensureFormFields } from './formFieldService.js';
 import { migrateSurgeryToDental } from './migrateSurgeryToDental.js';
 import { ensureQrIntakeActor } from './publicIntakeService.js';
+import { invalidateCatalogCache } from './catalogService.js';
 
 const DENTAL_PROCEDURES = SURGERY_PROCEDURES;
 
@@ -54,11 +55,23 @@ export async function ensureClinicFoundation() {
     for (const name of names) {
       await Procedure.updateOne(
         { department: department._id, name },
-        { $setOnInsert: { name, department: department._id, departmentCode, isActive: true, provisional: true } },
+        departmentCode === 'SKIN'
+          ? {
+            $set: { isActive: true, departmentCode },
+            $setOnInsert: { name, department: department._id, provisional: true },
+          }
+          : { $setOnInsert: { name, department: department._id, departmentCode, isActive: true, provisional: true } },
         { upsert: true },
       );
     }
+    if (departmentCode === 'SKIN') {
+      await Procedure.updateMany(
+        { department: department._id, name: { $nin: names } },
+        { $set: { isActive: false } },
+      );
+    }
   }
+  invalidateCatalogCache();
 
   const legacy = await PolicyNote.findOne({ key: 'PATIENT_ACK' });
   let legacyItems = POLICY_ITEMS;
