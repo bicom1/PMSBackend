@@ -6,7 +6,9 @@ import { ROLES } from '../constants/index.js';
 export async function buildSubmissionFilter(query, actor) {
   const filter = { isDeleted: false };
   if (query.departmentCode) filter.departmentCode = query.departmentCode;
-  if (query.procedureId) filter.procedure = query.procedureId;
+  if (query.procedureId) {
+    filter.$and = [...(filter.$and || []), { $or: [{ procedure: query.procedureId }, { procedures: query.procedureId }] }];
+  }
   if (query.doctorId) filter.doctor = query.doctorId;
   if (query.bookingStatus) filter.bookingStatus = query.bookingStatus;
   if (query.referredBy) filter.referredBy = query.referredBy;

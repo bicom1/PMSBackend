@@ -48,6 +48,8 @@ const submissionSchema = new mongoose.Schema(
     departmentCode: { type: String, enum: ['SKIN', 'DENTAL', 'SURGERY'], required: true },
     procedure: { type: mongoose.Schema.Types.ObjectId, ref: 'Procedure', default: null },
     procedureName: { type: String, default: '' },
+    procedures: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Procedure' }], default: [] },
+    procedureNames: { type: [String], default: [] },
     doctor: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     doctorName: { type: String, default: '' },
     formDate: { type: String, required: true },

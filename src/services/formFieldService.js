@@ -4,6 +4,8 @@ import { slugify } from '../utils/strings.js';
 import { writeAudit } from './auditService.js';
 import { AUDIT } from '../constants/index.js';
 import { DEFAULT_FORM_FIELDS } from '../constants/formFields.js';
+import { cacheWrap, catalogCacheKey } from '../utils/ttlCache.js';
+import { invalidateCatalogCache } from './catalogService.js';
 
 export async function ensureFormFields() {
   for (const item of DEFAULT_FORM_FIELDS) {
@@ -24,11 +26,15 @@ export async function ensureFormFields() {
   );
   await FormField.updateMany(
     { key: 'doctorId', isSystem: true },
-    { $set: { placeholder: 'Select doctor' } },
+    { $set: { isActive: false, placeholder: 'Select doctor' } },
   );
   await FormField.updateMany(
     { key: 'procedureId', isSystem: true },
-    { $set: { placeholder: 'Select procedure' } },
+    { $set: { label: 'Procedure', placeholder: 'Select procedure' } },
+  );
+  await FormField.updateMany(
+    { $or: [{ key: 'xyz' }, { label: { $regex: '^xyz$', $options: 'i' } }] },
+    { $set: { isActive: false } },
   );
   await FormField.updateMany(
     { key: 'referredBy', isSystem: true },
@@ -61,11 +67,13 @@ export async function ensureFormFields() {
 }
 
 export async function listFormFields(query = {}) {
-  const filter = {};
-  if (query.departmentCode) filter.departmentCode = query.departmentCode;
-  if (query.active === 'true') filter.isActive = true;
-  if (query.active === 'false') filter.isActive = false;
-  return FormField.find(filter).sort({ section: 1, sortOrder: 1, label: 1 }).limit(300);
+  return cacheWrap(catalogCacheKey('form-fields', query), 5 * 60_000, async () => {
+    const filter = {};
+    if (query.departmentCode) filter.departmentCode = query.departmentCode;
+    if (query.active === 'true') filter.isActive = true;
+    if (query.active === 'false') filter.isActive = false;
+    return FormField.find(filter).sort({ section: 1, sortOrder: 1, label: 1 }).limit(300).lean();
+  });
 }
 
 export async function createFormField(input, actor, req) {
@@ -89,6 +97,7 @@ export async function createFormField(input, actor, req) {
     sortOrder: input.sortOrder ?? 500,
     metadata: input.metadata || {},
   });
+  invalidateCatalogCache();
   await writeAudit({
     actor,
     action: AUDIT.MASTER_DATA_CHANGED,
@@ -125,6 +134,7 @@ export async function updateFormField(id, input, actor, req) {
   if (input.isActive !== undefined) record.isActive = Boolean(input.isActive);
   record.locked = false;
   await record.save();
+  invalidateCatalogCache();
   await writeAudit({
     actor,
     action: AUDIT.MASTER_DATA_CHANGED,
@@ -150,6 +160,7 @@ export async function deleteFormField(id, actor, req) {
     record.isActive = false;
     record.locked = false;
     await record.save();
+    invalidateCatalogCache();
     await writeAudit({
       actor,
       action: AUDIT.MASTER_DATA_CHANGED,
@@ -162,6 +173,7 @@ export async function deleteFormField(id, actor, req) {
     return record;
   }
   await record.deleteOne();
+  invalidateCatalogCache();
   await writeAudit({
     actor,
     action: AUDIT.MASTER_DATA_CHANGED,

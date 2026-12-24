@@ -2,6 +2,7 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import * as userService from '../services/userService.js';
 
 export const doctors = asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'private, max-age=30, stale-while-revalidate=120');
   res.json({ success: true, data: await userService.listDoctors(req.query) });
 });
 

@@ -27,7 +27,9 @@ export async function writeAudit(entry, session = null) {
 }
 
 export async function listAuditLogs(query, actor) {
-  if (actor.role !== ROLES.ADMIN) throw new ApiError(403, 'You do not have permission to view audit logs');
+  if (![ROLES.ADMIN, ROLES.SALES_AGENT].includes(actor.role)) {
+    throw new ApiError(403, 'You do not have permission to view audit logs');
+  }
   const { page, limit, skip } = parsePaging(query, 20);
   const filter = {};
   if (query.action) filter.action = query.action;

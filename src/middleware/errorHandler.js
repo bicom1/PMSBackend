@@ -7,7 +7,10 @@ export function notFound(req, res) {
 
 export function errorHandler(err, req, res, _next) {
   if (err?.code === 'LIMIT_FILE_SIZE') {
-    return res.status(400).json({ success: false, message: 'File exceeds the 10 MB limit' });
+    return res.status(400).json({ success: false, message: err.message && err.message !== 'File too large' ? err.message : 'File exceeds the allowed size' });
+  }
+  if (err?.code === 'LIMIT_FILE_COUNT' || err?.code === 'LIMIT_UNEXPECTED_FILE') {
+    return res.status(400).json({ success: false, message: 'Too many files in this upload' });
   }
   if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
     return res.status(400).json({ success: false, message: 'Invalid JSON body' });

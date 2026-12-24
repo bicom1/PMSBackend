@@ -7,6 +7,7 @@ import { parsePaging, pageMeta } from '../utils/http.js';
 import { writeAudit } from './auditService.js';
 import { AUDIT, ROLES } from '../constants/index.js';
 import { BCRYPT_ROUNDS, uniqueUsernameFromEmail } from './authService.js';
+import { cacheWrap, catalogCacheKey, cacheInvalidate } from '../utils/ttlCache.js';
 
 async function hydrate(users) {
   const list = Array.isArray(users) ? users : [users];
@@ -25,15 +26,17 @@ async function assertDepartments(role, departmentIds) {
 }
 
 export async function listDoctors(query = {}) {
-  const filter = { role: ROLES.DOCTOR, isActive: true };
-  if (query.departmentId) {
-    filter.departments = query.departmentId;
-  } else if (query.departmentCode) {
-    const department = await Department.findOne({ code: query.departmentCode, isActive: true }).select('_id');
-    if (department) filter.departments = department._id;
-  }
-  const users = await User.find(filter).sort({ fullName: 1 });
-  return hydrate(users);
+  return cacheWrap(catalogCacheKey('doctors', query), 5 * 60_000, async () => {
+    const filter = { role: ROLES.DOCTOR, isActive: true };
+    if (query.departmentId) {
+      filter.departments = query.departmentId;
+    } else if (query.departmentCode) {
+      const department = await Department.findOne({ code: query.departmentCode, isActive: true }).select('_id').lean();
+      if (department) filter.departments = department._id;
+    }
+    const users = await User.find(filter).sort({ fullName: 1 }).lean();
+    return hydrate(users);
+  });
 }
 
 export async function listUsers(query) {
@@ -79,6 +82,8 @@ export async function createUser(input, actor, req) {
     isActive: input.isActive !== false,
     createdBy: actor._id,
   });
+  cacheInvalidate('catalog:doctors');
+  cacheInvalidate('public-intake:');
   await writeAudit({
     actor,
     action: AUDIT.USER_CREATED,
@@ -117,6 +122,8 @@ export async function updateUser(id, input, actor, req) {
     user.isActive = true;
   }
   await user.save();
+  cacheInvalidate('catalog:doctors');
+  cacheInvalidate('public-intake:');
   await writeAudit({
     actor,
     action: input.isActive === false ? AUDIT.USER_DEACTIVATED : input.isActive === true && previous.isActive === false ? AUDIT.USER_REACTIVATED : AUDIT.USER_UPDATED,

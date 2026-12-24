@@ -125,7 +125,7 @@ function assertDemographics(patient) {
 }
 
 export async function identifyPatient(input, actor) {
-  if (![ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.RECEPTIONIST].includes(actor?.role)) {
+  if (![ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.RECEPTIONIST, 'PUBLIC_QR'].includes(actor?.role)) {
     throw new ApiError(403, 'You do not have permission to identify patients');
   }
   const department = await Department.findOne({ code: normalizeDepartmentCode(input.departmentCode), isActive: true });

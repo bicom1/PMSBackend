@@ -17,9 +17,19 @@ function client() {
   });
 }
 
-export async function saveFile(buffer, { extension = 'bin', contentType = 'application/octet-stream' } = {}) {
+function safeFolder(folder) {
+  const value = String(folder || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  if (!value) return '';
+  if (value.includes('..') || !/^[a-zA-Z0-9/_-]+$/.test(value)) {
+    throw new ApiError(400, 'Invalid document folder');
+  }
+  return value;
+}
+
+export async function saveFile(buffer, { extension = 'bin', contentType = 'application/octet-stream', folder = '' } = {}) {
   const safeExt = String(extension).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8) || 'bin';
-  const storageKey = `${new Date().toISOString().slice(0, 10)}/${crypto.randomUUID()}.${safeExt}`;
+  const prefix = safeFolder(folder);
+  const storageKey = `${prefix ? `${prefix}/` : ''}${new Date().toISOString().slice(0, 10)}/${crypto.randomUUID()}.${safeExt}`;
   try {
     await client().send(new PutObjectCommand({
       Bucket: env.s3.bucket,

@@ -46,6 +46,14 @@ describe('administration, audit, and reports', () => {
       role: 'CLINIC_MANAGER',
     });
     expect(manager.status).toBe(201);
+    const salesAgent = await request(app).post('/api/users').set('Authorization', `Bearer ${admin}`).send({
+      password: 'Sales@12345',
+      fullName: 'New Sales Agent',
+      email: 'sales.new@clinic.test',
+      role: 'SALES_AGENT',
+    });
+    expect(salesAgent.status).toBe(201);
+    expect(salesAgent.body.data.role).toBe('SALES_AGENT');
     const duplicate = await request(app).post('/api/users').set('Authorization', `Bearer ${admin}`).send({
       username: 'dr.new',
       password: 'Doctor@12345',
@@ -148,6 +156,49 @@ describe('administration, audit, and reports', () => {
     expect(denied.status).toBe(403);
   });
 
+  it('lets a sales agent view and download reports, and blocks other clinic work', async () => {
+    await helpers.postIntake(app, manager, helpers.intakePayload(fx));
+    const created = await request(app).post('/api/users').set('Authorization', `Bearer ${admin}`).send({
+      password: 'Sales@12345',
+      fullName: 'Sales Agent',
+      email: 'sales.agent@clinic.test',
+      role: 'SALES_AGENT',
+    });
+    expect(created.status).toBe(201);
+    const salesLogin = await helpers.login(app, 'sales.agent', 'Sales@12345');
+    expect(salesLogin.status).toBe(200);
+    const sales = salesLogin.body.data.accessToken;
+    const report = await request(app).get('/api/reports').set('Authorization', `Bearer ${sales}`);
+    expect(report.status).toBe(200);
+    expect(report.body.meta.total).toBeGreaterThan(0);
+    expect(report.body.includesClinical).toBe(false);
+    const csv = await request(app).get('/api/reports/export.csv').set('Authorization', `Bearer ${sales}`);
+    expect(csv.status).toBe(200);
+    expect(csv.text).toContain('Ayesha Khan');
+    expect(csv.text).not.toContain('Prescriptions');
+    const xlsx = await request(app).get('/api/reports/export.xlsx').set('Authorization', `Bearer ${sales}`);
+    expect(xlsx.status).toBe(200);
+    const doctors = await request(app).get('/api/directory/doctors').set('Authorization', `Bearer ${sales}`);
+    expect(doctors.status).toBe(200);
+    const referrals = await request(app).get('/api/master-data').query({ type: 'REFERRAL_SOURCE', active: 'true' }).set('Authorization', `Bearer ${sales}`);
+    expect(referrals.status).toBe(200);
+    const patients = await request(app).get('/api/patients').set('Authorization', `Bearer ${sales}`);
+    expect(patients.status).toBe(403);
+    const submissions = await request(app).get('/api/submissions').set('Authorization', `Bearer ${sales}`);
+    expect(submissions.status).toBe(403);
+    const users = await request(app).get('/api/users').set('Authorization', `Bearer ${sales}`);
+    expect(users.status).toBe(403);
+    const dashboard = await request(app).get('/api/admin/dashboard').set('Authorization', `Bearer ${sales}`);
+    expect(dashboard.status).toBe(403);
+    const managerCreate = await request(app).post('/api/users').set('Authorization', `Bearer ${manager}`).send({
+      password: 'Sales@12345',
+      fullName: 'Blocked Sales Agent',
+      email: 'sales.blocked@clinic.test',
+      role: 'SALES_AGENT',
+    });
+    expect(managerCreate.status).toBe(403);
+  });
+
   it('records audit events and refuses deletion', async () => {
     await request(app).post('/api/master-data').set('Authorization', `Bearer ${admin}`).send({ type: 'CITY', label: 'Gilgit' });
     const logs = await request(app).get('/api/audit-logs').set('Authorization', `Bearer ${admin}`);
@@ -157,8 +208,23 @@ describe('administration, audit, and reports', () => {
     const doctor = await helpers.tokenFor(app, 'dr.skin');
     const doctorHidden = await request(app).get('/api/audit-logs').set('Authorization', `Bearer ${doctor}`);
     expect(doctorHidden.status).toBe(403);
+    const created = await request(app).post('/api/users').set('Authorization', `Bearer ${admin}`).send({
+      password: 'Sales@12345',
+      fullName: 'Sales Agent',
+      email: 'sales.audit@clinic.test',
+      role: 'SALES_AGENT',
+    });
+    expect(created.status).toBe(201);
+    const salesLogin = await helpers.login(app, 'sales.audit', 'Sales@12345');
+    expect(salesLogin.status).toBe(200);
+    const sales = salesLogin.body.data.accessToken;
+    const salesLogs = await request(app).get('/api/audit-logs').set('Authorization', `Bearer ${sales}`);
+    expect(salesLogs.status).toBe(200);
+    expect(salesLogs.body.items.length).toBeGreaterThan(0);
     const sample = logs.body.items[0];
     const deleted = await request(app).delete(`/api/audit-logs/${sample._id}`).set('Authorization', `Bearer ${admin}`);
     expect(deleted.status).toBe(403);
+    const salesDeleted = await request(app).delete(`/api/audit-logs/${sample._id}`).set('Authorization', `Bearer ${sales}`);
+    expect(salesDeleted.status).toBe(403);
   });
 });

@@ -64,7 +64,12 @@ export function presentSubmission(submission) {
     departmentId: submission.department,
     department: submission.departmentCode,
     procedureId: submission.procedure,
-    procedure: submission.procedureName,
+    procedureIds: (submission.procedures && submission.procedures.length)
+      ? submission.procedures
+      : (submission.procedure ? [submission.procedure] : []),
+    procedure: (submission.procedureNames && submission.procedureNames.length)
+      ? submission.procedureNames.join(', ')
+      : submission.procedureName,
     doctorId: submission.doctor,
     doctorName: submission.doctorName,
     formDate: submission.formDate,

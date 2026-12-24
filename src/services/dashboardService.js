@@ -8,6 +8,7 @@ import { ApiError } from '../utils/ApiError.js';
 import { BOOKING_STATUS, CONSULTATION_STATUS, ROLES } from '../constants/index.js';
 import { listNotifications } from './notificationService.js';
 import { applyUnread, openedIdSet, staffReviewedIdSet } from './recordViewService.js';
+import { formScanStats } from './registrationFormService.js';
 
 async function recentWithUnread(recent, actor) {
   const presented = recent.map(presentSubmission);
@@ -36,14 +37,16 @@ export async function receptionistDashboard(actor) {
     throw new ApiError(403, 'You do not have permission to view this dashboard');
   }
   const today = clinicToday();
-  const [todayRegistrations, totalSubmissions, recent] = await Promise.all([
+  const [todayRegistrations, totalSubmissions, recent, formScans] = await Promise.all([
     Submission.countDocuments({ isDeleted: false, formDate: today }),
     Submission.countDocuments({ isDeleted: false }),
     Submission.find({ isDeleted: false }).sort({ createdAt: -1 }).limit(8).lean(),
+    formScanStats(actor),
   ]);
   return {
     todayRegistrations,
     totalSubmissions,
+    formScans,
     recent: recent.map(presentSubmission),
     departments: [
       { code: 'SKIN', label: 'Skin', path: '/reception/patients/new/skin' },
@@ -57,7 +60,7 @@ export async function managerDashboard(actor) {
     throw new ApiError(403, 'You do not have permission to view this dashboard');
   }
   const today = clinicToday();
-  const [totalPatients, totalSubmissions, booked, notBooked, todayRegistrations, recent, departmentStats, analytics] = await Promise.all([
+  const [totalPatients, totalSubmissions, booked, notBooked, todayRegistrations, recent, departmentStats, analytics, formScans] = await Promise.all([
     Patient.countDocuments({ isDeleted: false }),
     Submission.countDocuments({ isDeleted: false }),
     Submission.countDocuments({ isDeleted: false, bookingStatus: BOOKING_STATUS.BOOKED }),
@@ -66,6 +69,7 @@ export async function managerDashboard(actor) {
     Submission.find({ isDeleted: false }).sort({ createdAt: -1 }).limit(8).lean(),
     departmentBreakdown(),
     getAnalytics({}, actor),
+    formScanStats(actor),
   ]);
   return {
     totalPatients,
@@ -76,6 +80,7 @@ export async function managerDashboard(actor) {
     recent: await recentWithUnread(recent, actor),
     departmentStats,
     analytics,
+    formScans,
   };
 }
 
@@ -88,7 +93,7 @@ export async function doctorDashboard(actor) {
     department: { $in: actor.departments || [] },
   };
   const booked = { ...assigned, bookingStatus: BOOKING_STATUS.BOOKED };
-  const [myPatients, totalBooked, todaysPatients, pendingConsultations, completedConsultations, recent, notices] = await Promise.all([
+  const [myPatients, totalBooked, todaysPatients, pendingConsultations, completedConsultations, recent, notices, formScans] = await Promise.all([
     Submission.countDocuments(assigned),
     Submission.countDocuments(booked),
     Submission.countDocuments({ ...assigned, formDate: today }),
@@ -96,6 +101,7 @@ export async function doctorDashboard(actor) {
     Submission.countDocuments({ ...booked, consultationStatus: CONSULTATION_STATUS.COMPLETED }),
     Submission.find(assigned).sort({ createdAt: -1 }).limit(8).lean(),
     listNotifications(actor),
+    formScanStats(actor),
   ]);
   return {
     myPatients,
@@ -105,6 +111,7 @@ export async function doctorDashboard(actor) {
     completedConsultations,
     unreadNotifications: notices.unread,
     recent: await recentWithUnread(recent, actor),
+    formScans,
   };
 }
 

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { GENDERS, MASTER_TYPE_KEYS } from '../constants/index.js';
+import { GENDERS, MASTER_TYPE_KEYS, USER_ROLE_VALUES } from '../constants/index.js';
 import { objectId, paging, passwordSchema, requestSchema } from './common.js';
 
 const empty = z.object({}).strip();
@@ -34,7 +34,7 @@ export const userCreateSchema = requestSchema({
     username: z.string().trim().regex(/^[a-zA-Z0-9._]{3,30}$/, 'Username must be 3-30 characters').optional(),
     password: passwordSchema,
     fullName: z.string().trim().min(2).max(120),
-    role: z.enum(['ADMIN', 'CLINIC_MANAGER', 'DOCTOR', 'RECEPTIONIST']),
+    role: z.enum(USER_ROLE_VALUES),
     departments: z.array(objectId).max(2).optional(),
     email: z.string().trim().email('Enter a valid email').max(120).optional(),
     isActive: z.boolean().optional(),
@@ -45,7 +45,7 @@ export const userUpdateSchema = requestSchema({
   params: z.object({ id: objectId }),
   body: z.object({
     fullName: z.string().trim().min(2).max(120).optional(),
-    role: z.enum(['ADMIN', 'CLINIC_MANAGER', 'DOCTOR', 'RECEPTIONIST']).optional(),
+    role: z.enum(USER_ROLE_VALUES).optional(),
     departments: z.array(objectId).max(2).optional(),
     email: z.string().email().optional().or(z.literal('')),
     isActive: z.boolean().optional(),
@@ -60,7 +60,7 @@ export const resetPasswordSchema = requestSchema({
 export const userListSchema = requestSchema({
   query: z.object({
     ...paging,
-    role: z.enum(['ADMIN', 'CLINIC_MANAGER', 'DOCTOR', 'RECEPTIONIST']).optional(),
+    role: z.enum(USER_ROLE_VALUES).optional(),
     active: z.enum(['true', 'false']).optional(),
     departmentId: objectId.optional(),
     departmentCode: z.enum(['SKIN', 'DENTAL', 'SURGERY']).optional(),
@@ -166,6 +166,7 @@ const visitBody = z.object({
   referredByOther: z.string().max(120).optional(),
   doctorId: objectId.optional().or(z.literal('')).or(z.null()),
   procedureId: objectId.optional().or(z.literal('')).or(z.null()),
+  procedureIds: z.array(objectId).max(20).optional(),
   formDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')),
 });
 
@@ -174,6 +175,7 @@ export const visitUpdateSchema = requestSchema({
   body: z.object({
     doctorId: objectId.optional().or(z.literal('')).or(z.null()),
     procedureId: objectId.optional().or(z.literal('')).or(z.null()),
+    procedureIds: z.array(objectId).max(20).optional(),
     referredBy: z.string().trim().max(80).optional().or(z.literal('')),
     referredByOther: z.string().max(120).optional(),
     formDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')),
@@ -449,6 +451,91 @@ export const catalogListSchema = requestSchema({
 export const deleteDocumentSchema = requestSchema({
   params: z.object({ id: objectId }),
   body: z.object({ reason: z.string().max(400).optional() }).strict(),
+});
+
+const departmentCodeEnum = z.enum(['SKIN', 'DENTAL', 'SURGERY']);
+const formStatusEnum = z.enum(['DRAFT', 'IN_PROGRESS', 'COMPLETED_NOT_SUBMITTED', 'SUBMITTED', 'REVIEWED', 'REJECTED']);
+
+export const registrationFormLookupSchema = requestSchema({
+  query: z.object({
+    departmentCode: departmentCodeEnum,
+    q: z.string().trim().min(2).max(120),
+  }).strip(),
+});
+
+export const registrationFormListSchema = requestSchema({
+  query: z.object({
+    ...paging,
+    departmentCode: departmentCodeEnum.optional(),
+    status: formStatusEnum.optional(),
+  }).strip(),
+});
+
+export const registrationFormCreateSchema = requestSchema({
+  body: z.object({
+    departmentCode: departmentCodeEnum,
+    patientCode: z.string().trim().min(5).max(20),
+    formType: z.enum(['REGISTRATION', 'CONSENT', 'IDENTITY']).optional(),
+  }).strict(),
+});
+
+export const registrationFormIdSchema = requestSchema({ params: z.object({ id: objectId }) });
+
+export const registrationFormPageSchema = requestSchema({
+  params: z.object({ id: objectId, pageId: objectId }),
+});
+
+export const registrationFormReorderSchema = requestSchema({
+  params: z.object({ id: objectId }),
+  body: z.object({ order: z.array(objectId).min(1).max(20) }).strict(),
+});
+
+export const registrationFormReviewSchema = requestSchema({
+  params: z.object({ id: objectId }),
+  body: z.object({
+    decision: z.enum(['REVIEWED', 'REJECTED']),
+    reason: z.string().max(400).optional(),
+  }).strict(),
+});
+
+export const formScanListSchema = requestSchema({
+  query: z.object({
+    departmentCode: z.enum(['SKIN', 'DENTAL', 'SURGERY']).optional(),
+    status: z.enum(['NOT_FILLED', 'FILLED']).optional(),
+  }).strip(),
+});
+
+export const formScanCreateSchema = requestSchema({
+  body: z.object({
+    departmentCode: z.enum(['SKIN', 'DENTAL', 'SURGERY']),
+  }).strip(),
+});
+
+export const formScanIdSchema = requestSchema({ params: z.object({ id: objectId }) });
+
+export const formScanFillSchema = requestSchema({
+  params: z.object({ id: objectId }),
+  body: z.object({ submissionId: objectId }).strict(),
+});
+
+export const qrFormOpenSchema = requestSchema({
+  body: z.object({
+    departmentCode: z.enum(['SKIN', 'DENTAL', 'SURGERY']),
+    openId: objectId.optional(),
+  }).strict(),
+});
+
+export const qrFormOpenFillSchema = requestSchema({
+  params: z.object({ id: objectId }),
+  body: z.object({ submissionId: objectId }).strict(),
+});
+
+export const registrationFormPrintSchema = requestSchema({
+  params: z.object({ id: objectId }),
+  body: z.object({
+    printer: z.string().max(120).optional(),
+    copies: z.coerce.number().int().min(1).max(20).optional(),
+  }).strict(),
 });
 
 export { empty };

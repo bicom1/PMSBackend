@@ -54,21 +54,43 @@ async function assertChoice(type, value, label) {
   return resolved;
 }
 
+function selectedProcedureIds(visit = {}) {
+  if (Array.isArray(visit.procedureIds) && visit.procedureIds.length) {
+    return [...new Set(visit.procedureIds.map((id) => String(id)).filter(Boolean))];
+  }
+  if (visit.procedureId) return [String(visit.procedureId)];
+  return [];
+}
+
+async function resolveProcedures(departmentId, ids, session) {
+  if (!ids.length) return [];
+  const found = await withSession(
+    Procedure.find({ _id: { $in: ids }, department: departmentId, isActive: true }),
+    session,
+  );
+  if (found.length !== ids.length) throw new ApiError(400, 'Procedure is not valid for this department');
+  const byId = new Map(found.map((item) => [String(item._id), item]));
+  return ids.map((id) => byId.get(String(id)));
+}
+
+function applyProcedures(submission, procedures) {
+  submission.procedures = procedures.map((item) => item._id);
+  submission.procedureNames = procedures.map((item) => item.name);
+  submission.procedure = procedures[0]?._id || null;
+  submission.procedureName = procedures.map((item) => item.name).join(', ');
+}
+
 export async function createSubmission(payload, actor, req) {
-  if (!INTAKE_STAFF_ROLES.includes(actor.role)) {
+  if (!INTAKE_STAFF_ROLES.includes(actor.role) && actor.role !== 'PUBLIC_QR') {
     throw new ApiError(403, 'You do not have permission to register patients');
   }
   const result = await withTransaction(async (session) => {
     const departmentCode = normalizeDepartmentCode(payload.departmentCode);
     const department = await withSession(Department.findOne({ code: departmentCode, isActive: true }), session);
     if (!department) throw new ApiError(400, 'Department not found');
-    const procedureId = payload.visit.procedureId || null;
     const doctorId = payload.visit.doctorId || null;
-    let procedure = null;
-    if (procedureId) {
-      procedure = await withSession(Procedure.findOne({ _id: procedureId, department: department._id, isActive: true }), session);
-      if (!procedure) throw new ApiError(400, 'Procedure is not valid for this department');
-    }
+    const procedures = await resolveProcedures(department._id, selectedProcedureIds(payload.visit), session);
+    const procedure = procedures[0] || null;
     let doctor = null;
     if (doctorId) {
       doctor = await withSession(User.findOne({
@@ -116,7 +138,9 @@ export async function createSubmission(payload, actor, req) {
       department: department._id,
       departmentCode: department.code,
       procedure: procedure?._id || null,
-      procedureName: procedure?.name || '',
+      procedureName: procedures.map((item) => item.name).join(', '),
+      procedures: procedures.map((item) => item._id),
+      procedureNames: procedures.map((item) => item.name),
       doctor: doctor?._id || null,
       doctorName: doctor?.fullName || '',
       formDate,
@@ -263,7 +287,8 @@ function capabilitiesFor(actor, submission) {
     canViewDepartmentDetails: isStaff || actor.role === ROLES.DOCTOR,
     canViewClinical: actor.role !== ROLES.CLINIC_MANAGER,
     // Doctor clinical remarks tab (voice/notes): doctors + admin.
-    canViewClinicalRemarks: actor.role === ROLES.DOCTOR || actor.role === ROLES.ADMIN,
+    canViewClinicalRemarks: actor.role === ROLES.DOCTOR || actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER,
+    canDeleteClinicalRemarks: actor.role === ROLES.CLINIC_MANAGER || actor.role === ROLES.ADMIN,
     canEditClinical: assignedDoctor,
     canUpdateConsultation: assignedDoctor || isStaff,
   };
@@ -392,7 +417,8 @@ async function decorateHistory(submissions, actor, anchor) {
 export async function getSubmissionDetail(id, actor) {
   const submission = await getSubmissionForActor(actor, id);
   const patient = await Patient.findById(submission.patient);
-  const includeClinical = actor.role !== ROLES.CLINIC_MANAGER;
+  const includePrescriptions = actor.role !== ROLES.CLINIC_MANAGER;
+  const includeDoctorRemarks = [ROLES.ADMIN, ROLES.DOCTOR, ROLES.CLINIC_MANAGER].includes(actor.role);
   const [skinDetails, surgeryDetails, documents, prescriptions, remarks, voiceRecordings, history] = await Promise.all([
     submission.departmentCode === 'SKIN' ? SkinSubmissionDetail.findOne({ submission: submission._id }).lean() : null,
     isDentalDepartment(submission.departmentCode) ? SurgerySubmissionDetail.findOne({ submission: submission._id }).lean() : null,
@@ -400,8 +426,8 @@ export async function getSubmissionDetail(id, actor) {
       submission: submission._id,
       ...(actor.role === ROLES.ADMIN ? {} : { isDeleted: false }),
     }).sort({ createdAt: -1 }).lean(),
-    includeClinical ? loadPrescriptions([submission._id], actor, submission) : [],
-    includeClinical ? loadRemarks([submission._id], actor, submission) : [],
+    includePrescriptions ? loadPrescriptions([submission._id], actor, submission) : [],
+    includeDoctorRemarks ? loadRemarks([submission._id], actor, submission) : [],
     listVoiceRecordings(submission._id, actor),
     historyFor(patient, submission, actor),
   ]);
@@ -421,7 +447,9 @@ export async function getSubmissionDetail(id, actor) {
     patient: presentPatient(patient, { includeCnic: true }),
     skinDetails,
     surgeryDetails: presentSurgeryDetails(surgeryDetails),
-    departmentFields: departmentFields.map((field) => ({
+    departmentFields: departmentFields
+      .filter((field) => field.key !== 'xyz' && String(field.label || '').trim().toLowerCase() !== 'xyz')
+      .map((field) => ({
       key: field.key,
       label: field.label,
       fieldType: field.fieldType,
@@ -563,7 +591,7 @@ function renderHistoryPdf({ patient, history, includeClinical, documentsBySubmis
           ['Age at visit', item.ageAtSubmission],
         ]);
         detailLine([['Referred by', item.referredByOther || item.referredByLabel]]);
-        detailLine([['Clinical remark', item.operationalRemark]]);
+        detailLine([['Clinic manager remark', item.operationalRemark]]);
         if (item.surgeryDetails) {
           const surgery = item.surgeryDetails;
           detailLine([['Anesthesia', surgery.anesthesiaTypeLabel], ['Diet', surgery.dietLabel]]);
@@ -776,17 +804,9 @@ export async function updateVisitDetails(id, input, actor, req) {
     formDate: submission.formDate,
   };
 
-  if (Object.prototype.hasOwnProperty.call(input, 'procedureId')) {
-    const procedureId = input.procedureId || null;
-    if (!procedureId) {
-      submission.procedure = null;
-      submission.procedureName = '';
-    } else {
-      const procedure = await Procedure.findOne({ _id: procedureId, department: submission.department, isActive: true });
-      if (!procedure) throw new ApiError(400, 'Procedure is not valid for this department');
-      submission.procedure = procedure._id;
-      submission.procedureName = procedure.name;
-    }
+  if (Object.prototype.hasOwnProperty.call(input, 'procedureIds') || Object.prototype.hasOwnProperty.call(input, 'procedureId')) {
+    const procedures = await resolveProcedures(submission.department, selectedProcedureIds(input));
+    applyProcedures(submission, procedures);
   }
 
   if (Object.prototype.hasOwnProperty.call(input, 'doctorId')) {

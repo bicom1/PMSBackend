@@ -23,6 +23,10 @@ export const uploadAudio = asyncHandler(async (req, res) => {
   });
 });
 
+export const remove = asyncHandler(async (req, res) => {
+  res.json({ success: true, data: await voice.deleteVoiceRecording(req.params.id, req.user, req) });
+});
+
 export const playAudio = asyncHandler(async (req, res) => {
   const file = await voice.readVoiceAudio(req.params.id, req.user, req);
   res.setHeader('Content-Type', file.mimeType);

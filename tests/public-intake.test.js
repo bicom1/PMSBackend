@@ -1,0 +1,135 @@
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import request from 'supertest';
+import { Department } from '../src/models/Department.js';
+import { PolicyNote } from '../src/models/PolicyNote.js';
+import { PolicyVersion } from '../src/models/PolicyVersion.js';
+import { POLICY_ITEMS } from '../src/constants/index.js';
+
+let app;
+let helpers;
+let fx;
+
+beforeAll(async () => {
+  helpers = await import('./helpers.js');
+  await helpers.connectTestDb();
+  app = (await import('../src/app.js')).createApp();
+});
+
+beforeEach(async () => {
+  await helpers.resetDatabase();
+  fx = await helpers.createFixture();
+  const dental = await Department.create({ code: 'DENTAL', name: 'Dental Department', patientIdPrefix: 'DNT' });
+  const dentalPolicy = await PolicyNote.create({ key: 'PATIENT_ACK_DENTAL', title: 'Dental policy acknowledgement', isActive: true });
+  const dentalPolicyVersion = await PolicyVersion.create({
+    policy: dentalPolicy._id,
+    version: 1,
+    items: POLICY_ITEMS,
+    createdBy: fx.users.admin._id,
+  });
+  dentalPolicy.currentVersion = dentalPolicyVersion._id;
+  await dentalPolicy.save();
+  fx.dental = dental;
+  fx.dentalPolicyVersion = dentalPolicyVersion;
+});
+
+describe('public QR intake', () => {
+  it('returns only the scanned department form', async () => {
+    const skin = await request(app).get('/api/public/intake/SKIN');
+    expect(skin.status).toBe(200);
+    expect(skin.body.data.department.code).toBe('SKIN');
+    expect((skin.body.data.formFields || []).some((field) => field.key === 'doctorId')).toBe(false);
+    expect((skin.body.data.formFields || []).some((field) => field.key === 'referredBy' || field.key === 'formDate')).toBe(false);
+    expect((skin.body.data.formFields || []).some((field) => field.key === 'xyz')).toBe(false);
+
+    const surgery = await request(app).get('/api/public/intake/SURGERY');
+    expect(surgery.status).toBe(200);
+    expect(surgery.body.data.department.code).toBe('DENTAL');
+
+    const unknown = await request(app).get('/api/public/intake/CARDIOLOGY');
+    expect(unknown.status).toBe(400);
+  });
+
+  it('lets a patient submit the scanned Skin form without login', async () => {
+    const created = await request(app)
+      .post('/api/public/intake')
+      .send({
+        departmentCode: 'SKIN',
+        mode: 'new',
+        policyVersionId: String(fx.policyVersions.skin._id),
+        policyAcknowledged: true,
+        patient: {
+          fullName: 'Ayesha Khan',
+          contactNumber: '03001234567',
+          cnic: '3520212345671',
+        },
+        visit: {},
+      });
+    expect(created.status).toBe(201);
+    expect(created.body.data.patient.patientCode).toMatch(/^SKN-/);
+    expect(created.body.data.patient.departmentCode).toBe('SKIN');
+  });
+
+  it('locks a Surgery scan to the Dental form', async () => {
+    const created = await request(app)
+      .post('/api/public/intake')
+      .send({
+        departmentCode: 'SURGERY',
+        mode: 'new',
+        policyVersionId: String(fx.dentalPolicyVersion._id),
+        policyAcknowledged: true,
+        patient: {
+          fullName: 'Bilal Ahmed',
+          contactNumber: '03007654321',
+          cnic: '3520276543211',
+        },
+        visit: {},
+      });
+    expect(created.status).toBe(201);
+    expect(created.body.data.patient.patientCode).toMatch(/^DNT-/);
+    expect(created.body.data.patient.departmentCode).toBe('DENTAL');
+  });
+
+  it('lists a scanned form until the patient fills it', async () => {
+    const opened = await request(app)
+      .post('/api/public/intake/open')
+      .send({ departmentCode: 'SKIN' });
+    expect(opened.status).toBe(201);
+    expect(opened.body.data.status).toBe('NOT_FILLED');
+
+    const token = await helpers.tokenFor(app, 'admin');
+    const pending = await request(app)
+      .get('/api/qr-opens')
+      .query({ departmentCode: 'SKIN', status: 'NOT_FILLED' })
+      .set('Authorization', `Bearer ${token}`);
+    expect(pending.status).toBe(200);
+    expect(pending.body.data).toHaveLength(1);
+
+    const created = await request(app)
+      .post('/api/public/intake')
+      .send({
+        departmentCode: 'SKIN',
+        mode: 'new',
+        policyVersionId: String(fx.policyVersions.skin._id),
+        policyAcknowledged: true,
+        patient: {
+          fullName: 'Ayesha Khan',
+          contactNumber: '03001234567',
+          cnic: '3520212345671',
+        },
+        visit: {},
+      });
+    expect(created.status).toBe(201);
+
+    const filled = await request(app)
+      .post(`/api/public/intake/open/${opened.body.data.id}/fill`)
+      .send({ submissionId: created.body.data.submission.id });
+    expect(filled.status).toBe(200);
+    expect(filled.body.data.status).toBe('FILLED');
+
+    const after = await request(app)
+      .get('/api/qr-opens')
+      .query({ departmentCode: 'SKIN', status: 'NOT_FILLED' })
+      .set('Authorization', `Bearer ${token}`);
+    expect(after.body.data).toHaveLength(0);
+  });
+});

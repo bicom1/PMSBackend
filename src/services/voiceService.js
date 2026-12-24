@@ -194,6 +194,26 @@ export async function saveVoiceAudio(id, file, actor, req, { asChunk = false, ch
   }
 }
 
+export async function deleteVoiceRecording(id, actor, req) {
+  if (![ROLES.CLINIC_MANAGER, ROLES.ADMIN].includes(actor.role)) {
+    throw new ApiError(403, 'Only a clinic manager can delete a doctor clinical remark');
+  }
+  const recording = await VoiceRecording.findOne({ _id: id, isDeleted: false });
+  if (!recording) throw new ApiError(404, 'Clinical remark not found');
+  await getSubmissionForActor(actor, recording.submission);
+  recording.isDeleted = true;
+  await recording.save();
+  await writeAudit({
+    actor,
+    action: AUDIT.VOICE_RECORDING_DELETED,
+    entityType: 'VoiceRecording',
+    entityId: recording._id,
+    previousValue: { submissionId: recording.submission, doctorName: recording.doctorName, patientCode: recording.patientCode },
+    req,
+  });
+  return { id: recording._id, deleted: true };
+}
+
 export async function readVoiceAudio(id, actor, req) {
   const recording = await VoiceRecording.findOne({ _id: id, isDeleted: false });
   if (!recording) throw new ApiError(404, 'Voice recording not found');

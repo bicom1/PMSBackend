@@ -183,6 +183,26 @@ export async function createRemark(submissionId, input, actor, req) {
   return records.find((item) => String(item.id) === String(remark._id));
 }
 
+export async function deleteRemark(remarkId, actor, req) {
+  if (![ROLES.CLINIC_MANAGER, ROLES.ADMIN].includes(actor.role)) {
+    throw new ApiError(403, 'Only a clinic manager can delete a doctor clinical remark');
+  }
+  const remark = await DoctorRemark.findOne({ _id: remarkId, isDeleted: false });
+  if (!remark) throw new ApiError(404, 'Clinical remark not found');
+  await getSubmissionForActor(actor, remark.submission);
+  remark.isDeleted = true;
+  await remark.save();
+  await writeAudit({
+    actor,
+    action: AUDIT.CLINICAL_REMARK_DELETED,
+    entityType: 'DoctorRemark',
+    entityId: remark._id,
+    previousValue: { submissionId: remark.submission, doctorName: remark.doctorName },
+    req,
+  });
+  return { id: remark._id, deleted: true };
+}
+
 export async function addRemarkVersion(remarkId, input, actor, req) {
   const remark = await DoctorRemark.findOne({ _id: remarkId, isDeleted: false });
   if (!remark) throw new ApiError(404, 'Clinical remark not found');

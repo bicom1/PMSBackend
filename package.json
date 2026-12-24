@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "node server.js",
     "start": "node server.js --no-watch",
+    "scan-bridge": "node scan-bridge/server.js",
     "test": "vitest run",
     "test:watch": "vitest",
     "lint": "eslint src"

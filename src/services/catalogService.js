@@ -7,13 +7,22 @@ import { ApiError } from '../utils/ApiError.js';
 import { slugify } from '../utils/strings.js';
 import { writeAudit } from './auditService.js';
 import { AUDIT, MASTER_TYPES } from '../constants/index.js';
+import { cacheInvalidate, cacheWrap, catalogCacheKey } from '../utils/ttlCache.js';
 
 const PROFILE_TYPE = 'NATIONALITY';
+const CATALOG_TTL_MS = 5 * 60_000;
+
+export function invalidateCatalogCache() {
+  cacheInvalidate('catalog:');
+  cacheInvalidate('public-intake:');
+}
 
 export async function listDepartments(query = {}) {
-  const filter = {};
-  if (query.active === 'true') filter.isActive = true;
-  return Department.find(filter).sort({ name: 1 });
+  return cacheWrap(catalogCacheKey('departments', query), CATALOG_TTL_MS, async () => {
+    const filter = {};
+    if (query.active === 'true') filter.isActive = true;
+    return Department.find(filter).sort({ name: 1 }).lean();
+  });
 }
 
 export async function updateDepartment(id, input, actor, req) {
@@ -24,6 +33,7 @@ export async function updateDepartment(id, input, actor, req) {
   if (input.description !== undefined) department.description = input.description;
   if (input.isActive !== undefined) department.isActive = input.isActive;
   await department.save();
+  invalidateCatalogCache();
   await writeAudit({
     actor,
     action: AUDIT.DEPARTMENT_UPDATED,
@@ -37,11 +47,13 @@ export async function updateDepartment(id, input, actor, req) {
 }
 
 export async function listProcedures(query = {}) {
-  const filter = {};
-  if (query.departmentId) filter.department = query.departmentId;
-  if (query.departmentCode) filter.departmentCode = query.departmentCode;
-  if (query.active === 'true') filter.isActive = true;
-  return Procedure.find(filter).sort({ name: 1 });
+  return cacheWrap(catalogCacheKey('procedures', query), CATALOG_TTL_MS, async () => {
+    const filter = {};
+    if (query.departmentId) filter.department = query.departmentId;
+    if (query.departmentCode) filter.departmentCode = query.departmentCode;
+    if (query.active === 'true') filter.isActive = true;
+    return Procedure.find(filter).sort({ name: 1 }).lean();
+  });
 }
 
 export async function createProcedure(input, actor, req) {
@@ -55,6 +67,7 @@ export async function createProcedure(input, actor, req) {
     provisional: true,
     isActive: true,
   });
+  invalidateCatalogCache();
   await writeAudit({
     actor,
     action: AUDIT.PROCEDURE_CHANGED,
@@ -74,6 +87,7 @@ export async function updateProcedure(id, input, actor, req) {
   if (input.description !== undefined) procedure.description = input.description;
   if (input.isActive !== undefined) procedure.isActive = input.isActive;
   await procedure.save();
+  invalidateCatalogCache();
   await writeAudit({
     actor,
     action: AUDIT.PROCEDURE_CHANGED,
@@ -91,16 +105,18 @@ export function listMasterTypes() {
 }
 
 export async function listMasterData(query = {}) {
-  const filter = {};
-  if (query.type) filter.type = query.type;
-  if (query.active === 'true') filter.isActive = true;
-  if (query.departmentCode) {
-    const department = await Department.findOne({ code: query.departmentCode });
-    if (department) {
-      filter.$or = [{ department: department._id }, { department: null }];
+  return cacheWrap(catalogCacheKey('master-data', query), CATALOG_TTL_MS, async () => {
+    const filter = {};
+    if (query.type) filter.type = query.type;
+    if (query.active === 'true') filter.isActive = true;
+    if (query.departmentCode) {
+      const department = await Department.findOne({ code: query.departmentCode }).lean();
+      if (department) {
+        filter.$or = [{ department: department._id }, { department: null }];
+      }
     }
-  }
-  return MasterData.find(filter).sort({ sortOrder: 1, label: 1 }).limit(300);
+    return MasterData.find(filter).sort({ sortOrder: 1, label: 1 }).limit(300).lean();
+  });
 }
 
 export async function createMasterData(input, actor, req) {
@@ -124,6 +140,7 @@ export async function createMasterData(input, actor, req) {
     allowOther: Boolean(input.allowOther),
     metadata: input.metadata || {},
   });
+  invalidateCatalogCache();
   await writeAudit({
     actor,
     action: AUDIT.MASTER_DATA_CHANGED,
@@ -146,6 +163,7 @@ export async function updateMasterData(id, input, actor, req) {
   if (input.allowOther !== undefined) record.allowOther = input.allowOther;
   if (input.metadata) record.metadata = { ...record.metadata, ...input.metadata };
   await record.save();
+  invalidateCatalogCache();
   await writeAudit({
     actor,
     action: AUDIT.MASTER_DATA_CHANGED,
@@ -163,6 +181,7 @@ export async function deleteMasterData(id, actor, req) {
   if (!record) throw new ApiError(404, 'Form field not found');
   const previous = { type: record.type, label: record.label, value: record.value };
   await record.deleteOne();
+  invalidateCatalogCache();
   await writeAudit({
     actor,
     action: AUDIT.MASTER_DATA_CHANGED,
@@ -183,20 +202,23 @@ function resolvePolicyKey(departmentCode) {
 }
 
 export async function getCurrentPolicy(departmentCode = 'SKIN') {
-  const key = resolvePolicyKey(departmentCode);
-  const policy = await PolicyNote.findOne({ key, isActive: true });
-  if (!policy?.currentVersion) throw new ApiError(500, 'Clinic policy is not configured');
-  const version = await PolicyVersion.findById(policy.currentVersion);
-  if (!version) throw new ApiError(500, 'Clinic policy is not configured');
-  return {
-    id: policy._id,
-    key: policy.key,
-    departmentCode: String(departmentCode).toUpperCase(),
-    title: policy.title,
-    versionId: version._id,
-    version: version.version,
-    items: version.items,
-  };
+  const code = String(departmentCode || 'SKIN').toUpperCase();
+  return cacheWrap(catalogCacheKey('policy', { code }), CATALOG_TTL_MS, async () => {
+    const key = resolvePolicyKey(code);
+    const policy = await PolicyNote.findOne({ key, isActive: true }).lean();
+    if (!policy?.currentVersion) throw new ApiError(500, 'Clinic policy is not configured');
+    const version = await PolicyVersion.findById(policy.currentVersion).lean();
+    if (!version) throw new ApiError(500, 'Clinic policy is not configured');
+    return {
+      id: policy._id,
+      key: policy.key,
+      departmentCode: code,
+      title: policy.title,
+      versionId: version._id,
+      version: version.version,
+      items: version.items,
+    };
+  });
 }
 
 export async function listPolicyVersions(departmentCode = 'SKIN') {
@@ -226,6 +248,7 @@ export async function publishPolicy(input, actor, req) {
   if (input.title) policy.title = input.title.trim();
   policy.currentVersion = version._id;
   await policy.save();
+  invalidateCatalogCache();
   await writeAudit({
     actor,
     action: AUDIT.POLICY_CHANGED,
@@ -259,19 +282,23 @@ async function profileRecord() {
 }
 
 export async function getSettings() {
-  const record = await profileRecord();
-  return {
-    clinicName: record.metadata?.clinicName || 'Clinic Patient Management System',
-    phone: record.metadata?.phone || '',
-    address: record.metadata?.address || '',
-    skinFormConfirmed: Boolean(record.metadata?.skinFormConfirmed),
-    surgeryOptionsConfirmed: Boolean(record.metadata?.surgeryOptionsConfirmed),
-  };
+  return cacheWrap(catalogCacheKey('settings'), CATALOG_TTL_MS, async () => {
+    const record = await profileRecord();
+    return {
+      clinicName: record.metadata?.clinicName || 'Clinic Patient Management System',
+      phone: record.metadata?.phone || '',
+      address: record.metadata?.address || '',
+      skinFormConfirmed: Boolean(record.metadata?.skinFormConfirmed),
+      surgeryOptionsConfirmed: Boolean(record.metadata?.surgeryOptionsConfirmed),
+    };
+  });
 }
 
 export async function getBranding() {
-  const settings = await getSettings();
-  return { clinicName: settings.clinicName };
+  return cacheWrap(catalogCacheKey('branding'), 10 * 60_000, async () => {
+    const settings = await getSettings();
+    return { clinicName: settings.clinicName };
+  });
 }
 
 export async function updateSettings(input, actor, req) {
@@ -287,6 +314,7 @@ export async function updateSettings(input, actor, req) {
   };
   record.markModified('metadata');
   await record.save();
+  invalidateCatalogCache();
   await writeAudit({
     actor,
     action: AUDIT.SETTINGS_CHANGED,

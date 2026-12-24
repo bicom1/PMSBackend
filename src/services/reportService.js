@@ -28,7 +28,7 @@ const BASE_COLUMNS = [
 ];
 
 function assertReportAccess(actor) {
-  if (![ROLES.ADMIN, ROLES.CLINIC_MANAGER].includes(actor.role)) {
+  if (![ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.SALES_AGENT].includes(actor.role)) {
     throw new ApiError(403, 'You do not have permission to view reports');
   }
 }

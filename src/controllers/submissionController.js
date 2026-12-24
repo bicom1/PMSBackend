@@ -98,6 +98,10 @@ export const versionRemark = asyncHandler(async (req, res) => {
   res.status(201).json({ success: true, data: await clinical.addRemarkVersion(req.params.id, req.body, req.user, req) });
 });
 
+export const deleteRemark = asyncHandler(async (req, res) => {
+  res.json({ success: true, data: await clinical.deleteRemark(req.params.id, req.user, req) });
+});
+
 export const upload = asyncHandler(async (req, res) => {
   const data = await documents.uploadDocuments(req.params.id, req.files, req.user, req, {
     category: req.body?.category,
