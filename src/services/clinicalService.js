@@ -5,7 +5,7 @@ import { RemarkVersion } from '../models/RemarkVersion.js';
 import { MasterData } from '../models/MasterData.js';
 import { ApiError } from '../utils/ApiError.js';
 import { clinicToday, isIsoDate } from '../utils/dates.js';
-import { assertAssignedDoctor, getSubmissionForActor } from './accessService.js';
+import { assertAssignedDoctor, assertCanWriteClinicalRemark, getSubmissionForActor } from './accessService.js';
 import { writeAudit } from './auditService.js';
 import { AUDIT, ROLES } from '../constants/index.js';
 import PDFDocument from 'pdfkit';
@@ -56,12 +56,15 @@ export async function loadRemarks(submissionIds, actor, anchorSubmission) {
     categories: remark.categories,
     currentVersion: remark.currentVersion,
     createdAt: remark.createdAt,
-    canEdit: actor.role === ROLES.DOCTOR
-      && anchorSubmission
-      && anchorSubmission.doctor
-      && String(anchorSubmission.doctor) === String(actor._id)
+    canEdit: Boolean(
+      anchorSubmission
       && String(remark.doctor) === String(actor._id)
-      && String(remark.submission) === String(anchorSubmission._id),
+      && String(remark.submission) === String(anchorSubmission._id)
+      && (
+        (actor.role === ROLES.DOCTOR && anchorSubmission.doctor && String(anchorSubmission.doctor) === String(actor._id))
+        || actor.role === ROLES.CLINIC_MANAGER
+      )
+    ),
     versions: versions.filter((version) => String(version.remark) === String(remark._id)).map((version) => ({
       id: version._id,
       versionNumber: version.versionNumber,
@@ -152,7 +155,7 @@ async function categoryLabels(values) {
 
 export async function createRemark(submissionId, input, actor, req) {
   const submission = await getSubmissionForActor(actor, submissionId);
-  assertAssignedDoctor(actor, submission);
+  assertCanWriteClinicalRemark(actor, submission);
   const labels = await categoryLabels(input.categories);
   const remark = await DoctorRemark.create({
     submission: submission._id,
@@ -207,7 +210,12 @@ export async function addRemarkVersion(remarkId, input, actor, req) {
   const remark = await DoctorRemark.findOne({ _id: remarkId, isDeleted: false });
   if (!remark) throw new ApiError(404, 'Clinical remark not found');
   const submission = await getSubmissionForActor(actor, remark.submission);
-  if (actor.role !== ROLES.DOCTOR || String(remark.doctor) !== String(actor._id) || String(submission.doctor) !== String(actor._id) || submission.bookingStatus !== 'BOOKED') {
+  const managerOwnsRemark = actor.role === ROLES.CLINIC_MANAGER && String(remark.doctor) === String(actor._id);
+  const doctorOwnsRemark = actor.role === ROLES.DOCTOR
+    && String(remark.doctor) === String(actor._id)
+    && String(submission.doctor) === String(actor._id)
+    && submission.bookingStatus === 'BOOKED';
+  if (!managerOwnsRemark && !doctorOwnsRemark) {
     throw new ApiError(403, 'Historical clinical remarks from another doctor are read-only');
   }
   const labels = await categoryLabels(input.categories);

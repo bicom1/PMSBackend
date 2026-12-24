@@ -2,7 +2,7 @@ import path from 'path';
 import { VoiceRecording } from '../models/VoiceRecording.js';
 import { ApiError } from '../utils/ApiError.js';
 import { getStorage } from '../storage/index.js';
-import { assertAssignedDoctor, getSubmissionForActor } from './accessService.js';
+import { assertCanWriteClinicalRemark, getSubmissionForActor } from './accessService.js';
 import { writeAudit } from './auditService.js';
 import { AUDIT, ROLES } from '../constants/index.js';
 import { env } from '../config/env.js';
@@ -21,21 +21,19 @@ function extensionOf(filename = '', mimeType = '') {
   return 'webm';
 }
 
-function doctorCanEditRecording(actor, recording, submission = null) {
-  if (actor?.role !== ROLES.DOCTOR) return false;
-  if (recording?.doctor && String(recording.doctor) === String(actor._id)) return true;
-  if (submission?.doctor && String(submission.doctor) === String(actor._id)) return true;
-  return false;
+function canEditRecording(actor, recording) {
+  if (!recording?.doctor || String(recording.doctor) !== String(actor?._id)) return false;
+  return actor?.role === ROLES.DOCTOR || actor?.role === ROLES.CLINIC_MANAGER;
 }
 
-function assertDoctorCanEditRecording(actor, recording, submission) {
-  if (!doctorCanEditRecording(actor, recording, submission)) {
-    throw new ApiError(403, 'Only the doctor who wrote this remark can edit it');
+function assertCanEditRecording(actor, recording, submission) {
+  if (!canEditRecording(actor, recording, submission)) {
+    throw new ApiError(403, 'Only the person who wrote this remark can edit it');
   }
 }
 
 function present(recording, actor, submission = null) {
-  const canEdit = doctorCanEditRecording(actor, recording, submission);
+  const canEdit = canEditRecording(actor, recording);
   return {
     id: recording._id,
     submissionId: recording.submission,
@@ -72,7 +70,7 @@ export async function listVoiceRecordings(submissionId, actor) {
 
 export async function createVoiceRecording(submissionId, input, actor, req) {
   const submission = await getSubmissionForActor(actor, submissionId);
-  assertAssignedDoctor(actor, submission);
+  assertCanWriteClinicalRemark(actor, submission);
   if (input.clientSessionId) {
     const existing = await VoiceRecording.findOne({
       submission: submission._id,
@@ -115,7 +113,7 @@ export async function updateVoiceRecording(id, input, actor, req) {
   const recording = await VoiceRecording.findOne({ _id: id, isDeleted: false });
   if (!recording) throw new ApiError(404, 'Voice recording not found');
   const submission = await getSubmissionForActor(actor, recording.submission);
-  assertDoctorCanEditRecording(actor, recording, submission);
+  assertCanEditRecording(actor, recording, submission);
   if (input.status) recording.status = input.status;
   if (input.durationMs != null) recording.durationMs = Math.max(0, Number(input.durationMs) || 0);
   if (isIsoDate(input.recordedOn)) recording.recordedOn = input.recordedOn;
@@ -144,7 +142,7 @@ export async function saveVoiceAudio(id, file, actor, req, { asChunk = false, ch
   const recording = await VoiceRecording.findOne({ _id: id, isDeleted: false });
   if (!recording) throw new ApiError(404, 'Voice recording not found');
   const submission = await getSubmissionForActor(actor, recording.submission);
-  assertDoctorCanEditRecording(actor, recording, submission);
+  assertCanEditRecording(actor, recording, submission);
   if (!file?.buffer?.length) throw new ApiError(400, 'Audio file is required');
   const extension = extensionOf(file.originalname, file.mimetype);
   if (!AUDIO_EXTENSIONS.has(extension)) throw new ApiError(400, 'Unsupported audio format');
@@ -237,7 +235,9 @@ export async function readVoiceAudio(id, actor, req) {
 }
 
 export async function createRealtimeSession(actor) {
-  if (actor.role !== ROLES.DOCTOR) throw new ApiError(403, 'Only doctors can start realtime transcription');
+  if (![ROLES.DOCTOR, ROLES.CLINIC_MANAGER].includes(actor.role)) {
+    throw new ApiError(403, 'Only doctors and clinic managers can start realtime transcription');
+  }
   const apiKey = process.env.OPENAI_API_KEY || '';
   if (!apiKey) {
     return {

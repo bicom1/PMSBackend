@@ -148,6 +148,81 @@ describe('booking, doctor access, clinical records, and documents', () => {
     expect(completed.body.data.consultationStatus).toBe('COMPLETED');
   });
 
+  it('lets a clinic manager add and edit their own clinical remark', async () => {
+    const { created } = await bookedSkin();
+    const id = created.body.data.submission.id;
+    const managerView = await request(app).get(`/api/submissions/${id}`).set('Authorization', `Bearer ${manager}`);
+    expect(managerView.body.data.capabilities.canAddClinicalRemarks).toBe(true);
+    expect(managerView.body.data.capabilities.canEditClinical).toBe(false);
+    expect(managerView.body.data.prescriptions).toEqual([]);
+
+    const createdVoice = await request(app)
+      .post(`/api/submissions/${id}/voice-recordings`)
+      .set('Authorization', `Bearer ${manager}`)
+      .send({
+        clientSessionId: 'manager-text-1',
+        mimeType: 'text/plain',
+        status: 'ready',
+        recordedOn: created.body.data.submission.formDate,
+        transcriptDraft: 'Manager noted swelling after consult',
+      });
+    expect(createdVoice.status).toBe(201);
+    expect(createdVoice.body.data.canEdit).toBe(true);
+    expect(createdVoice.body.data.doctorName).toBe('Reception User');
+
+    const updatedVoice = await request(app)
+      .patch(`/api/voice-recordings/${createdVoice.body.data.id}`)
+      .set('Authorization', `Bearer ${manager}`)
+      .send({
+        transcript: 'Manager noted swelling after consult, review tomorrow',
+        transcriptDraft: 'Manager noted swelling after consult, review tomorrow',
+        finalizeTranscript: true,
+        status: 'ready',
+      });
+    expect(updatedVoice.status).toBe(200);
+    expect(updatedVoice.body.data.transcript).toContain('review tomorrow');
+
+    const doctorRemark = await request(app)
+      .post(`/api/submissions/${id}/remarks`)
+      .set('Authorization', `Bearer ${skinDoctor}`)
+      .send({ categories: ['facial'], notes: 'Doctor observation' });
+    expect(doctorRemark.status).toBe(201);
+
+    const managerRemark = await request(app)
+      .post(`/api/submissions/${id}/remarks`)
+      .set('Authorization', `Bearer ${manager}`)
+      .send({ categories: ['facial'], notes: 'Manager follow-up note' });
+    expect(managerRemark.status).toBe(201);
+    expect(managerRemark.body.data.canEdit).toBe(true);
+
+    const managerEditOwn = await request(app)
+      .post(`/api/remarks/${managerRemark.body.data.id}/versions`)
+      .set('Authorization', `Bearer ${manager}`)
+      .send({ categories: ['facial', 'threads'], notes: 'Manager follow-up note updated' });
+    expect(managerEditOwn.status).toBe(201);
+
+    const managerEditDoctor = await request(app)
+      .post(`/api/remarks/${doctorRemark.body.data.id}/versions`)
+      .set('Authorization', `Bearer ${manager}`)
+      .send({ categories: ['facial'], notes: 'Should stay read-only' });
+    expect(managerEditDoctor.status).toBe(403);
+
+    const doctorEditManagerVoice = await request(app)
+      .patch(`/api/voice-recordings/${createdVoice.body.data.id}`)
+      .set('Authorization', `Bearer ${skinDoctor}`)
+      .send({ transcript: 'Doctor should not overwrite manager remark', finalizeTranscript: true });
+    expect(doctorEditManagerVoice.status).toBe(403);
+
+    const managerRx = await request(app)
+      .post(`/api/submissions/${id}/prescriptions`)
+      .set('Authorization', `Bearer ${manager}`)
+      .send({
+        prescriptionDate: created.body.data.submission.formDate,
+        medicines: [{ name: 'Blocked', dose: '1', frequency: 'daily', duration: '1 day' }],
+      });
+    expect(managerRx.status).toBe(403);
+  });
+
   it('accepts a real PDF and rejects invalid files and unauthorized access', async () => {
     const { created } = await bookedSkin();
     const id = created.body.data.submission.id;

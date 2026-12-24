@@ -28,6 +28,11 @@ export function assertAssignedDoctor(actor, submission) {
   }
 }
 
+export function assertCanWriteClinicalRemark(actor, submission) {
+  if (actor.role === ROLES.CLINIC_MANAGER) return;
+  assertAssignedDoctor(actor, submission);
+}
+
 export async function assertCanAccessPatient(actor, patient) {
   if (!patient || patient.isDeleted) throw new ApiError(404, 'Patient not found');
   if (actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER) return patient;

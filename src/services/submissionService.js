@@ -286,9 +286,10 @@ function capabilitiesFor(actor, submission) {
     canEditSkinDetails: isStaff && String(submission.departmentCode || '').toUpperCase() === 'SKIN',
     canViewDepartmentDetails: isStaff || actor.role === ROLES.DOCTOR,
     canViewClinical: actor.role !== ROLES.CLINIC_MANAGER,
-    // Doctor clinical remarks tab (voice/notes): doctors + admin.
+    // Doctor clinical remarks tab (voice/notes): doctors, admin, and clinic managers.
     canViewClinicalRemarks: actor.role === ROLES.DOCTOR || actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER,
     canDeleteClinicalRemarks: actor.role === ROLES.CLINIC_MANAGER || actor.role === ROLES.ADMIN,
+    canAddClinicalRemarks: assignedDoctor || actor.role === ROLES.CLINIC_MANAGER,
     canEditClinical: assignedDoctor,
     canUpdateConsultation: assignedDoctor || isStaff,
   };

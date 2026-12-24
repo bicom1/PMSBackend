@@ -123,9 +123,9 @@ export function registerRoutes(app) {
   submissionRouter.patch('/:id/operational-remark', authorize(...staff), validate(schemas.remarkTextSchema), submissions.operationalRemark);
   submissionRouter.post('/:id/documents', authorize(...staff), validate(schemas.idSchema), uploadPdfs, submissions.upload);
   submissionRouter.post('/:id/prescriptions', authorize(ROLES.DOCTOR), validate(schemas.prescriptionSchema), submissions.createPrescription);
-  submissionRouter.post('/:id/remarks', authorize(ROLES.DOCTOR), validate(schemas.clinicalRemarkSchema), submissions.createRemark);
+  submissionRouter.post('/:id/remarks', authorize(ROLES.DOCTOR, ROLES.CLINIC_MANAGER), validate(schemas.clinicalRemarkSchema), submissions.createRemark);
   submissionRouter.get('/:id/voice-recordings', authorize(...remarkReaders), validate(schemas.idSchema), voice.listForSubmission);
-  submissionRouter.post('/:id/voice-recordings', authorize(ROLES.DOCTOR), validate(schemas.voiceCreateSchema), voice.create);
+  submissionRouter.post('/:id/voice-recordings', authorize(ROLES.DOCTOR, ROLES.CLINIC_MANAGER), validate(schemas.voiceCreateSchema), voice.create);
   app.use('/api/submissions', submissionRouter);
 
   const doctorRouter = Router();
@@ -146,12 +146,13 @@ export function registerRoutes(app) {
 
   app.post('/api/prescriptions/:id/versions', requireAuth, authorize(ROLES.DOCTOR), validate(schemas.prescriptionSchema), submissions.versionPrescription);
   app.get('/api/prescriptions/:id/pdf', requireAuth, authorize(...clinicalReaders), validate(schemas.idSchema), submissions.prescriptionPdf);
-  app.post('/api/remarks/:id/versions', requireAuth, authorize(ROLES.DOCTOR), validate(schemas.clinicalRemarkSchema), submissions.versionRemark);
+  app.post('/api/remarks/:id/versions', requireAuth, authorize(ROLES.DOCTOR, ROLES.CLINIC_MANAGER), validate(schemas.clinicalRemarkSchema), submissions.versionRemark);
+  app.post('/api/voice/realtime-session', requireAuth, authorize(ROLES.DOCTOR, ROLES.CLINIC_MANAGER), voice.realtimeSession);
   app.delete('/api/remarks/:id', requireAuth, authorize(ROLES.ADMIN, ROLES.CLINIC_MANAGER), validate(schemas.idSchema), submissions.deleteRemark);
 
-  app.patch('/api/voice-recordings/:id', requireAuth, authorize(ROLES.DOCTOR), validate(schemas.voiceUpdateSchema), voice.update);
+  app.patch('/api/voice-recordings/:id', requireAuth, authorize(ROLES.DOCTOR, ROLES.CLINIC_MANAGER), validate(schemas.voiceUpdateSchema), voice.update);
   app.delete('/api/voice-recordings/:id', requireAuth, authorize(ROLES.ADMIN, ROLES.CLINIC_MANAGER), validate(schemas.idSchema), voice.remove);
-  app.post('/api/voice-recordings/:id/audio', requireAuth, authorize(ROLES.DOCTOR), validate(schemas.idSchema), uploadVoiceAudio, voice.uploadAudio);
+  app.post('/api/voice-recordings/:id/audio', requireAuth, authorize(ROLES.DOCTOR, ROLES.CLINIC_MANAGER), validate(schemas.idSchema), uploadVoiceAudio, voice.uploadAudio);
   app.get('/api/voice-recordings/:id/audio', requireAuth, authorize(...remarkReaders), validate(schemas.idSchema), voice.playAudio);
 
   const formRouter = Router();
