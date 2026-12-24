@@ -3,10 +3,14 @@ import { escapeRegex } from '../utils/strings.js';
 import { normalizePhone } from '../utils/phone.js';
 import { ROLES } from '../constants/index.js';
 import { assignedToDoctorFilter } from './accessService.js';
+import { normalizeDepartmentCode } from '../utils/departments.js';
 
 export async function buildSubmissionFilter(query, actor) {
   const filter = { isDeleted: false };
-  if (query.departmentCode) filter.departmentCode = query.departmentCode;
+  if (query.departmentCode) {
+    const code = normalizeDepartmentCode(query.departmentCode);
+    filter.departmentCode = code === 'DENTAL' ? { $in: ['DENTAL', 'SURGERY'] } : code;
+  }
   if (query.procedureId) {
     filter.$and = [...(filter.$and || []), { $or: [{ procedure: query.procedureId }, { procedures: query.procedureId }] }];
   }

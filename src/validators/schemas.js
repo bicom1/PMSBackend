@@ -159,30 +159,32 @@ const patientBody = z.object({
   address: z.string().trim().max(240).optional().or(z.literal('')),
 });
 
+const doctorIdList = z.array(objectId).max(20).optional();
+
 const visitBody = z.object({
   weightKg: z.number().gt(0).max(400).nullable().optional(),
   heightCm: z.number().min(36).max(96).nullable().optional(),
   referredBy: z.string().trim().max(80).optional().or(z.literal('')),
   referredByOther: z.string().max(120).optional(),
   doctorId: objectId.optional().or(z.literal('')).or(z.null()),
-  doctorIds: z.array(objectId).max(20).optional(),
+  doctorIds: doctorIdList,
   procedureId: objectId.optional().or(z.literal('')).or(z.null()),
   procedureIds: z.array(objectId).max(20).optional(),
   formDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')),
-});
+}).strip();
 
 export const visitUpdateSchema = requestSchema({
   params: z.object({ id: objectId }),
   body: z.object({
     doctorId: objectId.optional().or(z.literal('')).or(z.null()),
-    doctorIds: z.array(objectId).max(20).optional(),
+    doctorIds: doctorIdList,
     procedureId: objectId.optional().or(z.literal('')).or(z.null()),
     procedureIds: z.array(objectId).max(20).optional(),
     referredBy: z.string().trim().max(80).optional().or(z.literal('')),
     referredByOther: z.string().max(120).optional(),
     formDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')),
     reason: z.string().max(500).optional(),
-  }).strict(),
+  }).strip(),
 });
 
 export const surgeryDetailsUpdateSchema = requestSchema({
@@ -345,7 +347,7 @@ export const reassignSchema = requestSchema({
     doctorId: objectId.optional(),
     doctorIds: z.array(objectId).min(1).max(20).optional(),
     reason: z.string().max(400).optional(),
-  }).strict().refine((body) => Boolean(body.doctorId) || (Array.isArray(body.doctorIds) && body.doctorIds.length > 0), {
+  }).strip().refine((body) => Boolean(body.doctorId) || (Array.isArray(body.doctorIds) && body.doctorIds.length > 0), {
     message: 'Select at least one doctor',
   }),
 });

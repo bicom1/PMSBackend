@@ -8,7 +8,22 @@ import { PatientIdCounter } from '../models/PatientIdCounter.js';
 import { PolicyNote } from '../models/PolicyNote.js';
 import { Procedure } from '../models/Procedure.js';
 import { Submission } from '../models/Submission.js';
+import { User } from '../models/User.js';
 import { VoiceRecording } from '../models/VoiceRecording.js';
+import { ROLES } from '../constants/index.js';
+
+async function remapDoctorDepartments(fromDepartmentId, toDepartmentId) {
+  if (!fromDepartmentId || !toDepartmentId) return;
+  if (String(fromDepartmentId) === String(toDepartmentId)) return;
+  await User.updateMany(
+    { role: ROLES.DOCTOR, departments: fromDepartmentId },
+    { $addToSet: { departments: toDepartmentId } },
+  );
+  await User.updateMany(
+    { role: ROLES.DOCTOR },
+    { $pull: { departments: fromDepartmentId } },
+  );
+}
 
 /**
  * Move procedures from one department to another without unique-index collisions.
@@ -95,6 +110,7 @@ export async function migrateSurgeryToDental() {
       { $set: { department: dentalDept._id, departmentCode: 'DENTAL' } },
     );
     await mergeProcedures(surgeryDept._id, dentalDept._id);
+    await remapDoctorDepartments(surgeryDept._id, dentalDept._id);
     await Department.deleteOne({ _id: surgeryDept._id });
   } else if (!dentalDept) {
     await Department.updateOne(

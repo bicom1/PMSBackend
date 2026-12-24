@@ -24,8 +24,7 @@ export function assignedToDoctorFilter(doctorId) {
 }
 
 export function doctorOwnsSubmission(actor, submission) {
-  const inDepartment = (actor.departments || []).some((id) => String(id) === String(submission.department));
-  return doctorIsAssigned(actor, submission) && inDepartment;
+  return doctorIsAssigned(actor, submission);
 }
 
 export async function doctorCanAccessSubmission(actor, submission) {
@@ -60,7 +59,6 @@ export async function assertCanAccessPatient(actor, patient) {
   if (actor.role === ROLES.DOCTOR) {
     const own = await Submission.exists({
       patient: patient._id,
-      department: { $in: actor.departments || [] },
       isDeleted: false,
       ...assignedToDoctorFilter(actor._id),
     });

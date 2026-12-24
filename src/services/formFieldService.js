@@ -26,7 +26,7 @@ export async function ensureFormFields() {
   );
   await FormField.updateMany(
     { key: 'doctorId', isSystem: true },
-    { $set: { isActive: false, placeholder: 'Select doctor' } },
+    { $set: { isActive: true, placeholder: 'Select doctors', label: 'Doctors' } },
   );
   await FormField.updateMany(
     { key: 'procedureId', isSystem: true, departmentCode: { $ne: 'SKIN' } },
@@ -68,6 +68,7 @@ export async function ensureFormFields() {
     { departmentCode: 'DENTAL', key: 'locationOfSurgery', isSystem: true },
     { $set: { label: 'Location of procedure' } },
   );
+  invalidateCatalogCache();
 }
 
 export async function listFormFields(query = {}) {

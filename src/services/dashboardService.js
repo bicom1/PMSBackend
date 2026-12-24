@@ -90,7 +90,6 @@ export async function doctorDashboard(actor) {
   const today = clinicToday();
   const assigned = {
     isDeleted: false,
-    department: { $in: actor.departments || [] },
     ...assignedToDoctorFilter(actor._id),
   };
   const booked = { ...assigned, bookingStatus: BOOKING_STATUS.BOOKED };

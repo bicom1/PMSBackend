@@ -8,6 +8,7 @@ import { writeAudit } from './auditService.js';
 import { AUDIT, ROLES } from '../constants/index.js';
 import { BCRYPT_ROUNDS, uniqueUsernameFromEmail } from './authService.js';
 import { cacheWrap, catalogCacheKey, cacheInvalidate } from '../utils/ttlCache.js';
+import { normalizeDepartmentCode } from '../utils/departments.js';
 
 async function hydrate(users) {
   const list = Array.isArray(users) ? users : [users];
@@ -31,8 +32,10 @@ export async function listDoctors(query = {}) {
     if (query.departmentId) {
       filter.departments = query.departmentId;
     } else if (query.departmentCode) {
-      const department = await Department.findOne({ code: query.departmentCode, isActive: true }).select('_id').lean();
-      if (department) filter.departments = department._id;
+      const code = normalizeDepartmentCode(query.departmentCode);
+      const codes = code === 'DENTAL' ? ['DENTAL', 'SURGERY'] : [code];
+      const departments = await Department.find({ code: { $in: codes }, isActive: true }).select('_id').lean();
+      if (departments.length) filter.departments = { $in: departments.map((item) => item._id) };
     }
     const users = await User.find(filter).sort({ fullName: 1 }).lean();
     return hydrate(users);

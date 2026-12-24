@@ -27,7 +27,7 @@ const shared = (departmentCode) => [
   field(departmentCode, { key: 'heightCm', label: 'Height', section: 'personal', fieldType: 'select', optionsSource: 'HEIGHT', required: true, allowCustom: true, unit: '', sortOrder: 70, placeholder: 'Select height' }),
   field(departmentCode, { key: 'city', label: 'City', section: 'personal', fieldType: 'select', optionsSource: 'CITY', required: true, allowCustom: true, sortOrder: 80 }),
   field(departmentCode, { key: 'address', label: 'Address', section: 'personal', fieldType: 'text', required: true, sortOrder: 90 }),
-  field(departmentCode, { key: 'doctorId', label: 'Doctor', section: 'visit', fieldType: 'doctor', required: false, sortOrder: 10, placeholder: 'Select doctor' }),
+  field(departmentCode, { key: 'doctorId', label: 'Doctors', section: 'visit', fieldType: 'doctor', required: false, sortOrder: 10, placeholder: 'Select doctors' }),
   field(departmentCode, {
     key: 'procedureId',
     label: departmentCode === 'SKIN' ? 'Treatment' : 'Procedure',

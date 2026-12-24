@@ -81,11 +81,10 @@ function applyProcedures(submission, procedures) {
 }
 
 function selectedDoctorIds(visit = {}) {
-  if (Array.isArray(visit.doctorIds)) {
-    return [...new Set(visit.doctorIds.map((id) => String(id)).filter(Boolean))];
-  }
-  if (visit.doctorId) return [String(visit.doctorId)];
-  return [];
+  const ids = [];
+  if (Array.isArray(visit.doctorIds)) ids.push(...visit.doctorIds);
+  if (visit.doctorId) ids.push(visit.doctorId);
+  return [...new Set(ids.map((id) => String(id)).filter(Boolean))];
 }
 
 function sameIdList(left = [], right = []) {
@@ -96,12 +95,24 @@ function sameIdList(left = [], right = []) {
 
 async function resolveDoctors(departmentId, ids, session) {
   if (!ids.length) return [];
+  const department = await withSession(Department.findById(departmentId).select('_id code'), session);
   const found = await withSession(
-    User.find({ _id: { $in: ids }, role: ROLES.DOCTOR, isActive: true, departments: departmentId }),
+    User.find({ _id: { $in: ids }, role: ROLES.DOCTOR, isActive: true }),
     session,
   );
-  if (found.length !== ids.length) throw new ApiError(400, 'Doctor is not assigned to this department');
-  const byId = new Map(found.map((item) => [String(item._id), item]));
+  const departmentIds = [...new Set(found.flatMap((doctor) => (doctor.departments || []).map(String)))];
+  const doctorDepartments = departmentIds.length
+    ? await withSession(Department.find({ _id: { $in: departmentIds } }).select('_id code'), session)
+    : [];
+  const departmentById = new Map(doctorDepartments.map((item) => [String(item._id), item]));
+  const targetCode = normalizeDepartmentCode(department?.code);
+  const allowed = found.filter((doctor) => (doctor.departments || []).some((id) => {
+    if (String(id) === String(departmentId)) return true;
+    const linked = departmentById.get(String(id));
+    return Boolean(linked && targetCode && normalizeDepartmentCode(linked.code) === targetCode);
+  }));
+  if (allowed.length !== ids.length) throw new ApiError(400, 'Doctor is not assigned to this department');
+  const byId = new Map(allowed.map((item) => [String(item._id), item]));
   return ids.map((id) => byId.get(String(id)));
 }
 
@@ -135,7 +146,9 @@ export async function createSubmission(payload, actor, req) {
     if (!department) throw new ApiError(400, 'Department not found');
     const procedures = await resolveProcedures(department._id, selectedProcedureIds(payload.visit), session);
     const procedure = procedures[0] || null;
-    const doctors = await resolveDoctors(department._id, selectedDoctorIds(payload.visit), session);
+    const doctors = actor.role === 'PUBLIC_QR'
+      ? []
+      : await resolveDoctors(department._id, selectedDoctorIds(payload.visit), session);
     const doctor = doctors[0] || null;
     const formDate = payload.visit.formDate || clinicToday();
     if (!isIsoDate(formDate) || formDate > clinicToday()) {
@@ -728,7 +741,6 @@ export async function listMyPatients(query, actor) {
   const scoped = { ...query, doctorId: undefined };
   const filter = await buildSubmissionFilter(scoped, actor);
   filter.$and = [...(filter.$and || []), assignedToDoctorFilter(actor._id)];
-  filter.department = { $in: actor.departments || [] };
   const sort = parseSort(query, ['formDate', 'createdAt', 'patientName', 'patientCode'], 'formDate');
   const [items, total] = await Promise.all([
     Submission.find(filter).sort(sort).skip(skip).limit(limit).lean(),

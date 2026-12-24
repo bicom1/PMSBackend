@@ -41,6 +41,10 @@ describe('public QR intake', () => {
     expect(skin.status).toBe(200);
     expect(skin.body.data.department.code).toBe('SKIN');
     expect((skin.body.data.formFields || []).some((field) => field.key === 'doctorId')).toBe(false);
+    const manager = await helpers.tokenFor(app, 'reception');
+    const staffFields = await request(app).get('/api/form-fields').query({ departmentCode: 'SKIN', active: 'true' }).set('Authorization', `Bearer ${manager}`);
+    expect(staffFields.status).toBe(200);
+    expect((staffFields.body.data || []).some((field) => field.key === 'doctorId')).toBe(true);
     expect((skin.body.data.formFields || []).some((field) => field.key === 'referredBy')).toBe(true);
     expect((skin.body.data.formFields || []).some((field) => field.key === 'formDate')).toBe(true);
     expect((skin.body.data.formFields || []).some((field) => field.key === 'xyz')).toBe(false);

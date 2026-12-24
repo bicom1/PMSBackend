@@ -116,6 +116,87 @@ describe('booking, doctor access, clinical records, and documents', () => {
     expect(JSON.stringify(audit)).not.toMatch(/42101/);
   });
 
+  it('shows a submitted patient to every doctor selected on the form', async () => {
+    const bothDoctor = await helpers.tokenFor(app, 'dr.both');
+    const single = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
+      visit: { doctorId: String(fx.users.skinDoctor._id), doctorIds: [String(fx.users.skinDoctor._id)] },
+    }));
+    expect(single.status).toBe(201);
+    expect(single.body.data.submission.doctorIds.map(String)).toEqual([String(fx.users.skinDoctor._id)]);
+    const singleList = await request(app).get('/api/doctor/patients').set('Authorization', `Bearer ${skinDoctor}`);
+    expect(singleList.body.items.some((item) => String(item.id) === String(single.body.data.submission.id))).toBe(true);
+
+    const multi = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
+      patient: { fullName: 'Sara Ahmed', contactNumber: '03007654321', cnic: '42101-7654321-1' },
+      visit: {
+        doctorIds: [String(fx.users.skinDoctor._id), String(fx.users.bothDoctor._id)],
+        doctorId: String(fx.users.skinDoctor._id),
+      },
+    }));
+    expect(multi.status).toBe(201);
+    expect(multi.body.data.submission.doctorIds.map(String).sort()).toEqual([
+      String(fx.users.skinDoctor._id),
+      String(fx.users.bothDoctor._id),
+    ].sort());
+    const skinList = await request(app).get('/api/doctor/patients').set('Authorization', `Bearer ${skinDoctor}`);
+    const bothList = await request(app).get('/api/doctor/patients').set('Authorization', `Bearer ${bothDoctor}`);
+    const otherList = await request(app).get('/api/doctor/patients').set('Authorization', `Bearer ${surgeryDoctor}`);
+    expect(skinList.body.items.some((item) => String(item.id) === String(multi.body.data.submission.id))).toBe(true);
+    expect(bothList.body.items.some((item) => String(item.id) === String(multi.body.data.submission.id))).toBe(true);
+    expect(otherList.body.items.some((item) => String(item.id) === String(multi.body.data.submission.id))).toBe(false);
+    const bothOpen = await request(app).get(`/api/doctor/patients/${multi.body.data.submission.id}`).set('Authorization', `Bearer ${bothDoctor}`);
+    const skinOpen = await request(app).get(`/api/doctor/patients/${multi.body.data.submission.id}`).set('Authorization', `Bearer ${skinDoctor}`);
+    expect(bothOpen.status).toBe(200);
+    expect(skinOpen.status).toBe(200);
+    expect(bothOpen.body.data.capabilities.canViewDepartmentDetails).toBe(true);
+    expect(skinOpen.body.data.capabilities.canViewDepartmentDetails).toBe(true);
+    expect(bothOpen.body.data.patient.fullName).toBe('Sara Ahmed');
+    expect(skinOpen.body.data.patient.fullName).toBe('Sara Ahmed');
+    expect(bothOpen.body.data.skinDetails).toBeTruthy();
+    expect(skinOpen.body.data.skinDetails).toBeTruthy();
+    const stranger = await request(app).get(`/api/doctor/patients/${multi.body.data.submission.id}`).set('Authorization', `Bearer ${surgeryDoctor}`);
+    expect(stranger.status).toBe(403);
+  });
+
+  it('lets admin and clinic managers save multiple doctors on a visit', async () => {
+    const admin = await helpers.tokenFor(app, 'admin');
+    const created = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
+      visit: { doctorId: '', doctorIds: [] },
+    }));
+    const id = created.body.data.submission.id;
+    const byAdmin = await request(app).patch(`/api/submissions/${id}/visit`).set('Authorization', `Bearer ${admin}`).send({
+      doctorIds: [String(fx.users.skinDoctor._id), String(fx.users.bothDoctor._id)],
+      doctorId: String(fx.users.skinDoctor._id),
+      procedureIds: [],
+      procedureId: null,
+      referredBy: '',
+      referredByOther: '',
+      formDate: '',
+    });
+    expect(byAdmin.status).toBe(200);
+    expect(JSON.stringify(byAdmin.body)).not.toMatch(/Unrecognized key/);
+    expect(byAdmin.body.data.doctorIds.map(String).sort()).toEqual([
+      String(fx.users.skinDoctor._id),
+      String(fx.users.bothDoctor._id),
+    ].sort());
+    const byManager = await request(app).patch(`/api/submissions/${id}/doctor`).set('Authorization', `Bearer ${manager}`).send({
+      doctorIds: [String(fx.users.bothDoctor._id), String(fx.users.skinDoctor._id)],
+      doctorId: String(fx.users.bothDoctor._id),
+      reason: 'Assigned from overview',
+    });
+    expect(byManager.status).toBe(200);
+    expect(JSON.stringify(byManager.body)).not.toMatch(/Unrecognized key/);
+    expect(byManager.body.data.doctorIds.map(String).sort()).toEqual([
+      String(fx.users.skinDoctor._id),
+      String(fx.users.bothDoctor._id),
+    ].sort());
+    const bothDoctor = await helpers.tokenFor(app, 'dr.both');
+    const skinList = await request(app).get('/api/doctor/patients').set('Authorization', `Bearer ${skinDoctor}`);
+    const bothList = await request(app).get('/api/doctor/patients').set('Authorization', `Bearer ${bothDoctor}`);
+    expect(skinList.body.items.some((item) => String(item.id) === String(id))).toBe(true);
+    expect(bothList.body.items.some((item) => String(item.id) === String(id))).toBe(true);
+  });
+
   it('shows linked history to the assigned doctor and keeps other doctors out', async () => {
     const skin = await helpers.postIntake(app, manager, helpers.intakePayload(fx));
     const surgery = await helpers.postIntake(app, manager, helpers.intakePayload(fx, { departmentCode: 'SURGERY', confirmIdentityLink: true }));
