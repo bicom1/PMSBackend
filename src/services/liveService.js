@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import mongoose from 'mongoose';
+import { clearLandingCache } from './landingCache.js';
 
 const instance = crypto.randomBytes(6).toString('hex');
 const events = new EventEmitter();
@@ -11,10 +12,13 @@ let remarksRevision = 0;
 let timer = null;
 let pendingData = false;
 let pendingRemarks = false;
+let pendingExternal = false;
 let watchTimer = null;
 let watchers = 0;
 let lastSnapshot = null;
 let checking = false;
+let baselineVersion = 0;
+let baselinePending = false;
 
 export function liveState() {
   return {
@@ -26,14 +30,34 @@ export function liveState() {
 
 function flush() {
   timer = null;
+  clearLandingCache();
+  const changedData = pendingData;
+  const external = pendingExternal;
   if (pendingData) dataRevision += 1;
   if (pendingRemarks) remarksRevision += 1;
   pendingData = false;
   pendingRemarks = false;
+  pendingExternal = false;
   events.emit('change');
+  if (changedData && !external && watchTimer) syncBaseline();
+}
+
+// Record the database state already announced by this process, avoiding a second refresh.
+async function syncBaseline() {
+  const version = ++baselineVersion;
+  baselinePending = true;
+  try {
+    const next = await snapshot();
+    if (version === baselineVersion && next !== null && watchTimer) lastSnapshot = next;
+  } catch {
+    // The periodic check will detect any remaining change.
+  } finally {
+    if (version === baselineVersion) baselinePending = false;
+  }
 }
 
 export function publishChange(type = 'data') {
+  clearLandingCache();
   if (type === 'remarks') pendingRemarks = true;
   else pendingData = true;
   if (!timer) timer = setTimeout(flush, 50);
@@ -57,11 +81,17 @@ async function snapshot() {
 // Detect writes made by another server process sharing the same database.
 async function checkDatabase() {
   if (checking) return;
+  if (baselinePending || pendingData) return;
   checking = true;
+  const version = baselineVersion;
   try {
     const next = await snapshot();
     if (next === null) return;
-    if (lastSnapshot !== null && lastSnapshot !== next) publishChange('data');
+    if (version !== baselineVersion || baselinePending || pendingData) return;
+    if (lastSnapshot !== null && lastSnapshot !== next) {
+      pendingExternal = true;
+      publishChange('data');
+    }
     lastSnapshot = next;
   } catch {
     // Direct change events continue to work if this check fails.

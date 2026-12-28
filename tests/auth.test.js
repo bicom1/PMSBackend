@@ -31,6 +31,40 @@ describe('authentication', () => {
     expect(me.body.data.email).toBe('admin@clinic.test');
   });
 
+  it('returns the first page data when newly created users of every role log in', async () => {
+    const admin = await helpers.tokenFor(app, 'admin');
+    const { Department } = await import('../src/models/Department.js');
+    const skin = await Department.findOne({ code: 'SKIN' });
+    const roles = ['ADMIN', 'CLINIC_MANAGER', 'DOCTOR', 'RECEPTIONIST', 'SALES_AGENT'];
+
+    for (const role of roles) {
+      const username = `new.${role.toLowerCase()}`;
+      const created = await request(app).post('/api/users').set('Authorization', `Bearer ${admin}`).send({
+        username,
+        email: `${username}@clinic.test`,
+        password: helpers.PASSWORD,
+        fullName: `New ${role}`,
+        role,
+        departments: role === 'DOCTOR' ? [String(skin._id)] : [],
+      });
+      expect(created.status).toBe(201);
+
+      const login = await request(app).post('/api/auth/login')
+        .set('X-Include-Initial-Data', '1')
+        .send({ email: username, password: helpers.PASSWORD });
+      expect(login.status).toBe(200);
+      expect(login.body.data.user.role).toBe(role);
+      expect(login.body.data.initial.kind).toBe(role === 'SALES_AGENT' ? 'reports' : 'dashboard');
+      expect(login.body.data.initial.body.success).toBe(true);
+    }
+
+    const failed = await request(app).post('/api/auth/login')
+      .set('X-Include-Initial-Data', '1')
+      .send({ email: 'admin', password: 'Wrong@12345' });
+    expect(failed.status).toBe(401);
+    expect(failed.body.data).toBeUndefined();
+  });
+
   it('rejects an invalid password', async () => {
     const res = await helpers.login(app, 'admin', 'Wrong@12345');
     expect(res.status).toBe(401);

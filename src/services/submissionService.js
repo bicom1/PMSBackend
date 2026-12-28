@@ -10,6 +10,7 @@ import { SurgerySubmissionDetail } from '../models/SurgerySubmissionDetail.js';
 import { Document } from '../models/Document.js';
 import { presentDocument } from './documentService.js';
 import { Patient } from '../models/Patient.js';
+import { FormField } from '../models/FormField.js';
 import { PatientIdentity } from '../models/PatientIdentity.js';
 import { ApiError } from '../utils/ApiError.js';
 import { calculateAge, clinicToday, isIsoDate } from '../utils/dates.js';
@@ -131,9 +132,7 @@ async function notifyAssignedDoctors(submission, assignedBy, reason, onlyIds = n
   const ids = (onlyIds || assignedDoctorIds(submission)).map(String);
   if (!ids.length) return;
   const doctors = await User.find({ _id: { $in: ids }, role: ROLES.DOCTOR, isActive: true });
-  for (const doctor of doctors) {
-    await notifyDoctorOfPatient({ doctor, submission, assignedBy, reason });
-  }
+  await Promise.all(doctors.map((doctor) => notifyDoctorOfPatient({ doctor, submission, assignedBy, reason })));
 }
 
 export async function createSubmission(payload, actor, req) {
@@ -461,10 +460,19 @@ async function decorateHistory(submissions, actor, anchor) {
 
 export async function getSubmissionDetail(id, actor) {
   const submission = await getSubmissionForActor(actor, id);
-  const patient = await Patient.findById(submission.patient);
+  const patientPromise = Patient.findById(submission.patient).exec();
   const includePrescriptions = actor.role !== ROLES.CLINIC_MANAGER;
   const includeDoctorRemarks = [ROLES.ADMIN, ROLES.DOCTOR, ROLES.CLINIC_MANAGER].includes(actor.role);
-  const [skinDetails, surgeryDetails, documents, prescriptions, remarks, voiceRecordings, history] = await Promise.all([
+  const [patient, linkedVisit, departmentFields, skinDetails, surgeryDetails, documents, prescriptions, remarks, voiceRecordings, history] = await Promise.all([
+    patientPromise,
+    [ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.DOCTOR].includes(actor.role)
+      ? patientPromise.then((loaded) => linkedVisitFor(loaded))
+      : null,
+    FormField.find({
+      departmentCode: submission.departmentCode,
+      isActive: true,
+      isSystem: false,
+    }).sort({ section: 1, sortOrder: 1, label: 1 }).limit(100).lean(),
     submission.departmentCode === 'SKIN' ? SkinSubmissionDetail.findOne({ submission: submission._id }).lean() : null,
     isDentalDepartment(submission.departmentCode) ? SurgerySubmissionDetail.findOne({ submission: submission._id }).lean() : null,
     Document.find({
@@ -474,19 +482,12 @@ export async function getSubmissionDetail(id, actor) {
     includePrescriptions ? loadPrescriptions([submission._id], actor, submission) : [],
     includeDoctorRemarks ? loadRemarks([submission._id], actor, submission) : [],
     listVoiceRecordings(submission._id, actor),
-    actor.role === ROLES.DOCTOR ? Promise.resolve([]) : historyFor(patient, submission, actor),
+    actor.role === ROLES.DOCTOR ? Promise.resolve([]) : patientPromise.then((loaded) => historyFor(loaded, submission, actor)),
   ]);
-  const linkedVisit = [ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.DOCTOR].includes(actor.role)
-    ? await linkedVisitFor(patient)
-    : null;
-  const { FormField } = await import('../models/FormField.js');
-  const departmentFields = await FormField.find({
-    departmentCode: submission.departmentCode,
-    isActive: true,
-    isSystem: false,
-  }).sort({ section: 1, sortOrder: 1, label: 1 }).limit(100).lean();
-  await markSubmissionOpened(actor, submission._id);
-  await markSubmissionNotificationsRead(actor, submission._id);
+  await Promise.all([
+    markSubmissionOpened(actor, submission._id),
+    markSubmissionNotificationsRead(actor, submission._id, submission.patientCode),
+  ]);
   return {
     submission: presentSubmission(submission),
     patient: presentPatient(patient, { includeCnic: true }),
@@ -741,7 +742,9 @@ export async function listMyPatients(query, actor) {
   const scoped = { ...query, doctorId: undefined };
   const filter = await buildSubmissionFilter(scoped, actor);
   filter.$and = [...(filter.$and || []), assignedToDoctorFilter(actor._id)];
-  const sort = parseSort(query, ['formDate', 'createdAt', 'patientName', 'patientCode'], 'formDate');
+  const sort = { ...parseSort(query, ['formDate', 'createdAt', 'patientName', 'patientCode'], 'formDate') };
+  if (!sort.createdAt) sort.createdAt = -1;
+  sort._id = -1;
   const [items, total] = await Promise.all([
     Submission.find(filter).sort(sort).skip(skip).limit(limit).lean(),
     Submission.countDocuments(filter),

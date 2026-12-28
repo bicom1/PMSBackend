@@ -2,7 +2,7 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import * as submissions from '../services/submissionService.js';
 import * as clinical from '../services/clinicalService.js';
 import * as documents from '../services/documentService.js';
-import * as dashboard from '../services/dashboardService.js';
+import { getCachedDashboard } from '../services/landingService.js';
 import * as notifications from '../services/notificationService.js';
 import * as voice from '../services/voiceService.js';
 import { listUnreadSubmissions } from '../services/recordViewService.js';
@@ -146,11 +146,11 @@ export const removeDocument = asyncHandler(async (req, res) => {
 });
 
 export const managerHome = asyncHandler(async (req, res) => {
-  res.json({ success: true, data: await dashboard.managerDashboard(req.user) });
+  res.json({ success: true, data: await getCachedDashboard(req.user) });
 });
 
 export const receptionistHome = asyncHandler(async (req, res) => {
-  res.json({ success: true, data: await dashboard.receptionistDashboard(req.user) });
+  res.json({ success: true, data: await getCachedDashboard(req.user) });
 });
 
 export const dentalDetails = asyncHandler(async (req, res) => {
@@ -158,9 +158,9 @@ export const dentalDetails = asyncHandler(async (req, res) => {
 });
 
 export const doctorHome = asyncHandler(async (req, res) => {
-  res.json({ success: true, data: await dashboard.doctorDashboard(req.user) });
+  res.json({ success: true, data: await getCachedDashboard(req.user) });
 });
 
 export const adminHome = asyncHandler(async (req, res) => {
-  res.json({ success: true, data: await dashboard.adminDashboard(req.user) });
+  res.json({ success: true, data: await getCachedDashboard(req.user) });
 });

@@ -1,9 +1,16 @@
 import { asyncHandler } from '../utils/asyncHandler.js';
 import * as reports from '../services/reportService.js';
+import { getCachedInitialReport } from '../services/landingService.js';
 import { listAuditLogs } from '../services/auditService.js';
 
 export const list = asyncHandler(async (req, res) => {
-  const data = await reports.listReport(req.query, req.user);
+  const query = req.query || {};
+  const initial = Object.entries(query).every(([key, value]) => (
+    (key === 'page' && String(value) === '1') || (key === 'limit' && String(value) === '10')
+  ));
+  const data = initial && req.user.role === 'SALES_AGENT'
+    ? await getCachedInitialReport(req.user)
+    : await reports.listReport(query, req.user);
   res.json({ success: true, ...data });
 });
 

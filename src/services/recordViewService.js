@@ -2,6 +2,7 @@ import { RecordView } from '../models/RecordView.js';
 import { Submission } from '../models/Submission.js';
 import { ROLES } from '../constants/index.js';
 import { publishChange } from './liveService.js';
+import { clearLandingCache } from './landingCache.js';
 
 export async function markRecordOpened(userId, recordType, recordId) {
   if (!userId || !recordId) return;
@@ -10,6 +11,7 @@ export async function markRecordOpened(userId, recordType, recordId) {
     { $set: { openedAt: new Date() } },
     { upsert: true },
   );
+  clearLandingCache();
 }
 
 const staffUnreadFilter = {

@@ -90,6 +90,18 @@ export async function login({ email, password }, req, res) {
   if (user.lockUntil && user.lockUntil > new Date()) {
     throw new ApiError(423, 'Account is temporarily locked. Try again later.');
   }
+  const includeInitial = req?.get?.('x-include-initial-data') === '1' && user.isActive;
+  let initialPromise = null;
+  if (includeInitial) {
+    initialPromise = import('./landingService.js')
+      .then(({ getInitialLandingData }) => getInitialLandingData(user))
+      .catch(() => null);
+  }
+  const departmentsPromise = (user.departments || []).length
+    ? Department.find({ _id: { $in: user.departments } }).select('name code').lean().exec()
+    : Promise.resolve([]);
+  departmentsPromise.catch(() => {});
+
   let matches = false;
   try {
     matches = await bcrypt.compare(String(password), user.passwordHash);
@@ -110,9 +122,19 @@ export async function login({ email, password }, req, res) {
   user.lockUntil = null;
   if (!Array.isArray(user.refreshTokens)) user.refreshTokens = [];
   const tokens = await issueTokens(user);
-  const [presented] = await Promise.all([viewUser(user), user.save()]);
+  const [departments] = await Promise.all([departmentsPromise, user.save()]);
+  const presented = presentUser(user, departments);
   setRefreshCookie(res, tokens.refreshToken);
-  return { accessToken: tokens.accessToken, user: presented };
+  if (!initialPromise) return { accessToken: tokens.accessToken, user: presented };
+
+  // Give the prepared landing page a short chance to arrive with the login response.
+  let timeout;
+  const initial = await Promise.race([
+    initialPromise,
+    new Promise((resolve) => { timeout = setTimeout(() => resolve(null), 1500); }),
+  ]);
+  clearTimeout(timeout);
+  return { accessToken: tokens.accessToken, user: presented, ...(initial ? { initial } : {}) };
 }
 
 export async function refreshSession(token, res) {

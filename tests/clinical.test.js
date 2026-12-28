@@ -158,6 +158,56 @@ describe('booking, doctor access, clinical records, and documents', () => {
     expect(stranger.status).toBe(403);
   });
 
+  it('sends each assigned doctor one notification per patient and updates consultations immediately', async () => {
+    const bothDoctor = await helpers.tokenFor(app, 'dr.both');
+    const initial = await request(app).get('/api/live').set('Authorization', `Bearer ${bothDoctor}`);
+    const waiting = request(app).get('/api/live').query({ version: initial.body.data.version })
+      .set('Authorization', `Bearer ${bothDoctor}`).then((res) => res);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    const visit = {
+      doctorIds: [String(fx.users.skinDoctor._id), String(fx.users.bothDoctor._id)],
+      doctorId: String(fx.users.skinDoctor._id),
+    };
+    const first = await helpers.postIntake(app, manager, helpers.intakePayload(fx, { visit }));
+    expect(first.status).toBe(201);
+    const change = await waiting;
+    expect(change.body.data.data).not.toBe(initial.body.data.data);
+
+    const second = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
+      mode: 'attach',
+      existingPatientId: first.body.data.patient.id,
+      visit,
+    }));
+    expect(second.status).toBe(201);
+    const secondId = second.body.data.submission.id;
+    await request(app).patch(`/api/submissions/${secondId}/booking`).set('Authorization', `Bearer ${manager}`).send({ status: 'BOOKED' });
+
+    const { Notification } = await import('../src/models/Notification.js');
+    for (const [token, doctor] of [[skinDoctor, fx.users.skinDoctor], [bothDoctor, fx.users.bothDoctor]]) {
+      const [notices, dashboard, consultations] = await Promise.all([
+        request(app).get('/api/doctor/notifications').set('Authorization', `Bearer ${token}`),
+        request(app).get('/api/doctor/dashboard').set('Authorization', `Bearer ${token}`),
+        request(app).get('/api/doctor/patients').set('Authorization', `Bearer ${token}`),
+      ]);
+      expect(notices.body.data.items).toHaveLength(1);
+      expect(notices.body.data.unread).toBe(1);
+      expect(dashboard.body.data.unreadNotifications).toBe(1);
+      expect(consultations.body.meta.total).toBe(2);
+      expect(String(consultations.body.items[0].id)).toBe(String(secondId));
+      expect(await Notification.countDocuments({ recipient: doctor._id })).toBe(1);
+    }
+
+    const other = await request(app).get('/api/doctor/notifications').set('Authorization', `Bearer ${surgeryDoctor}`);
+    expect(other.body.data.items).toHaveLength(0);
+
+    const opened = await request(app).get(`/api/doctor/patients/${secondId}`).set('Authorization', `Bearer ${skinDoctor}`);
+    expect(opened.status).toBe(200);
+    const after = await request(app).get('/api/doctor/notifications').set('Authorization', `Bearer ${skinDoctor}`);
+    expect(after.body.data.unread).toBe(0);
+    expect(after.body.data.items).toHaveLength(1);
+  });
+
   it('lets an assigned doctor open overview when the patient has more than one form', async () => {
     const first = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
       visit: {
