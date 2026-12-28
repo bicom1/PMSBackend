@@ -158,6 +158,37 @@ describe('booking, doctor access, clinical records, and documents', () => {
     expect(stranger.status).toBe(403);
   });
 
+  it('lets an assigned doctor open overview when the patient has more than one form', async () => {
+    const first = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
+      visit: {
+        doctorIds: [String(fx.users.skinDoctor._id), String(fx.users.bothDoctor._id)],
+        doctorId: String(fx.users.skinDoctor._id),
+      },
+    }));
+    expect(first.status).toBe(201);
+    const second = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
+      mode: 'attach',
+      existingPatientId: first.body.data.patient.id,
+      visit: {
+        doctorIds: [String(fx.users.skinDoctor._id), String(fx.users.bothDoctor._id)],
+        doctorId: String(fx.users.bothDoctor._id),
+      },
+    }));
+    expect(second.status).toBe(201);
+    const bothDoctor = await helpers.tokenFor(app, 'dr.both');
+    const overview = await request(app).get(`/api/doctor/patients/${second.body.data.submission.id}`).set('Authorization', `Bearer ${bothDoctor}`);
+    expect(overview.status).toBe(200);
+    expect(overview.body.data.patient.fullName).toBe('Ayesha Khan');
+    expect(overview.body.data.skinDetails).toBeTruthy();
+    expect(overview.body.data.capabilities.canViewDepartmentDetails).toBe(true);
+    const directory = await request(app).get('/api/directory/doctors').query({ limit: '100' }).set('Authorization', `Bearer ${bothDoctor}`);
+    expect(directory.status).toBe(200);
+    expect(JSON.stringify(directory.body)).not.toMatch(/You do not have permission to perform this action/);
+    const firstOpen = await request(app).get(`/api/doctor/patients/${first.body.data.submission.id}`).set('Authorization', `Bearer ${skinDoctor}`);
+    expect(firstOpen.status).toBe(200);
+    expect(firstOpen.body.data.skinDetails).toBeTruthy();
+  });
+
   it('lets admin and clinic managers save multiple doctors on a visit', async () => {
     const admin = await helpers.tokenFor(app, 'admin');
     const created = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
@@ -321,6 +352,86 @@ describe('booking, doctor access, clinical records, and documents', () => {
         medicines: [{ name: 'Blocked', dose: '1', frequency: 'daily', duration: '1 day' }],
       });
     expect(managerRx.status).toBe(403);
+  });
+
+  it('notifies admin and clinic managers immediately about new forms and reviews', async () => {
+    const admin = await helpers.tokenFor(app, 'admin');
+    const initial = await request(app).get('/api/live').set('Authorization', `Bearer ${admin}`);
+    expect(initial.status).toBe(200);
+
+    const waitingAdmin = request(app).get('/api/live').query({ version: initial.body.data.version }).set('Authorization', `Bearer ${admin}`).then((res) => res);
+    const waitingManager = request(app).get('/api/live').query({ version: initial.body.data.version }).set('Authorization', `Bearer ${manager}`).then((res) => res);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    const created = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
+      visit: {
+        doctorId: String(fx.users.skinDoctor._id),
+        doctorIds: [String(fx.users.skinDoctor._id), String(fx.users.bothDoctor._id)],
+      },
+    }));
+    expect(created.status).toBe(201);
+    const [adminChange, managerChange] = await Promise.all([waitingAdmin, waitingManager]);
+    expect(adminChange.body.data.data).not.toBe(initial.body.data.data);
+    expect(managerChange.body.data.data).not.toBe(initial.body.data.data);
+
+    const id = created.body.data.submission.id;
+    for (const [token, path] of [[admin, '/api/admin/dashboard'], [manager, '/api/manager/dashboard']]) {
+      const dashboard = await request(app).get(path).set('Authorization', `Bearer ${token}`);
+      expect(dashboard.body.data.totalPatients).toBe(1);
+      expect(dashboard.body.data.totalSubmissions).toBe(1);
+      expect(dashboard.body.data.notBooked).toBe(1);
+      expect(String(dashboard.body.data.recent[0].id)).toBe(String(id));
+      const inbox = await request(app).get('/api/inbox').set('Authorization', `Bearer ${token}`);
+      expect(inbox.body.data.unread).toBe(1);
+      expect(inbox.body.data.items).toHaveLength(1);
+    }
+
+    await request(app).patch(`/api/submissions/${id}/booking`).set('Authorization', `Bearer ${manager}`).send({ status: 'BOOKED' });
+    const bothDoctor = await helpers.tokenFor(app, 'dr.both');
+    for (const token of [skinDoctor, bothDoctor]) {
+      const notices = await request(app).get('/api/doctor/notifications').set('Authorization', `Bearer ${token}`);
+      expect(notices.body.data.unread).toBe(1);
+      expect(notices.body.data.items).toHaveLength(1);
+    }
+
+    const beforeOpen = await request(app).get('/api/live').set('Authorization', `Bearer ${admin}`);
+    await request(app).get(`/api/submissions/${id}`).set('Authorization', `Bearer ${admin}`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const afterOpen = await request(app).get('/api/live').set('Authorization', `Bearer ${admin}`);
+    expect(afterOpen.body.data.data).not.toBe(beforeOpen.body.data.data);
+    const inbox = await request(app).get('/api/inbox').set('Authorization', `Bearer ${manager}`);
+    expect(inbox.body.data.unread).toBe(0);
+    expect(inbox.body.data.items).toHaveLength(0);
+  });
+
+  it('lets a clinic manager edit and delete the remarks they added', async () => {
+    const created = await helpers.postIntake(app, manager, helpers.intakePayload(fx));
+    const id = created.body.data.submission.id;
+    const voice = await request(app).post(`/api/submissions/${id}/voice-recordings`).set('Authorization', `Bearer ${manager}`)
+      .send({ clientSessionId: 'manager-delete', mimeType: 'text/plain', status: 'ready', transcriptDraft: 'Original remark' });
+    expect(voice.status).toBe(201);
+    expect(voice.body.data.canDelete).toBe(true);
+    const edited = await request(app).patch(`/api/voice-recordings/${voice.body.data.id}`).set('Authorization', `Bearer ${manager}`)
+      .send({ transcript: 'Edited remark', transcriptDraft: 'Edited remark', finalizeTranscript: true });
+    expect(edited.status).toBe(200);
+    const removed = await request(app).delete(`/api/voice-recordings/${voice.body.data.id}`).set('Authorization', `Bearer ${manager}`);
+    expect(removed.status).toBe(200);
+
+    const remark = await request(app).post(`/api/submissions/${id}/remarks`).set('Authorization', `Bearer ${manager}`)
+      .send({ categories: ['facial'], notes: 'Manager note' });
+    expect(remark.status).toBe(201);
+    const removedRemark = await request(app).delete(`/api/remarks/${remark.body.data.id}`).set('Authorization', `Bearer ${manager}`);
+    expect(removedRemark.status).toBe(200);
+
+    const saved = await request(app).patch(`/api/submissions/${id}/operational-remark`).set('Authorization', `Bearer ${manager}`).send({ text: 'Clinic note' });
+    expect(saved.body.data.operationalRemark).toBe('Clinic note');
+    const cleared = await request(app).patch(`/api/submissions/${id}/operational-remark`).set('Authorization', `Bearer ${manager}`).send({ text: '' });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.data.operationalRemark).toBe('');
+
+    const detail = await request(app).get(`/api/submissions/${id}`).set('Authorization', `Bearer ${manager}`);
+    expect(detail.body.data.voiceRecordings).toHaveLength(0);
+    expect(detail.body.data.remarks).toHaveLength(0);
   });
 
   it('accepts a real PDF and rejects invalid files and unauthorized access', async () => {

@@ -1,6 +1,7 @@
 import { RecordView } from '../models/RecordView.js';
 import { Submission } from '../models/Submission.js';
 import { ROLES } from '../constants/index.js';
+import { publishChange } from './liveService.js';
 
 export async function markRecordOpened(userId, recordType, recordId) {
   if (!userId || !recordId) return;
@@ -20,10 +21,11 @@ export async function markSubmissionOpened(actor, submissionId) {
   await markRecordOpened(actor._id, 'SUBMISSION', submissionId);
   // One open by admin OR clinic manager counts as reviewed for both roles.
   if ([ROLES.ADMIN, ROLES.CLINIC_MANAGER].includes(actor.role)) {
-    await Submission.updateOne(
+    const result = await Submission.updateOne(
       { _id: submissionId, ...staffUnreadFilter },
       { $set: { staffReviewedAt: new Date(), staffReviewedBy: actor._id } },
     );
+    if (result.modifiedCount > 0) publishChange('data');
   }
 }
 

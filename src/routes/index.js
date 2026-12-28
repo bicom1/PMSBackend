@@ -16,6 +16,7 @@ import * as registrationForms from '../controllers/registrationFormController.js
 import * as formScans from '../controllers/formScanController.js';
 import * as publicIntake from '../controllers/publicIntakeController.js';
 import * as schemas from '../validators/schemas.js';
+import { waitForChanges } from '../services/liveService.js';
 import { authLimiter, publicIntakeLimiter } from '../middleware/rateLimiter.js';
 
 const staff = [ROLES.ADMIN, ROLES.CLINIC_MANAGER];
@@ -63,7 +64,7 @@ export function registerRoutes(app) {
 
   app.get('/api/qr-opens', requireAuth, authorize(...intakeStaff), validate(schemas.formScanListSchema), publicIntake.listOpens);
 
-  app.get('/api/directory/doctors', requireAuth, authorize(ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.RECEPTIONIST, ROLES.SALES_AGENT), validate(schemas.userListSchema), users.doctors);
+  app.get('/api/directory/doctors', requireAuth, authorize(ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.DOCTOR, ROLES.RECEPTIONIST, ROLES.SALES_AGENT), validate(schemas.userListSchema), users.doctors);
 
   const userRouter = Router();
   userRouter.use(requireAuth, authorize(ROLES.ADMIN));
@@ -139,6 +140,7 @@ export function registerRoutes(app) {
   doctorRouter.post('/voice/realtime-session', voice.realtimeSession);
   app.use('/api/doctor', doctorRouter);
 
+  app.get('/api/live', requireAuth, authorize(ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.DOCTOR, ROLES.RECEPTIONIST), waitForChanges);
   app.get('/api/inbox', requireAuth, authorize(...staff), submissions.inbox);
   app.get('/api/manager/dashboard', requireAuth, authorize(...staff), submissions.managerHome);
   app.get('/api/reception/dashboard', requireAuth, authorize(ROLES.RECEPTIONIST), submissions.receptionistHome);

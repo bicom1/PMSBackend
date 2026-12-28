@@ -7,8 +7,9 @@ import morgan from 'morgan';
 import { env } from './config/env.js';
 import { requestContext } from './middleware/requestContext.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
-import { authLimiter, globalLimiter } from './middleware/rateLimiter.js';
+import { authLimiter, globalLimiter, liveLimiter } from './middleware/rateLimiter.js';
 import { registerRoutes } from './routes/index.js';
+import { trackLiveChanges } from './services/liveService.js';
 import './models/index.js';
 
 function isAllowedOrigin(origin) {
@@ -42,9 +43,11 @@ export function createApp() {
   app.use(cookieParser());
   app.use(express.json({ limit: '1mb' }));
   app.use(requestContext);
+  app.use(trackLiveChanges);
   if (env.nodeEnv === 'development') app.use(morgan('dev'));
   if (env.nodeEnv !== 'test') {
     app.use(globalLimiter);
+    app.use('/api/live', liveLimiter);
     app.use('/api/auth/login', authLimiter);
     app.use('/api/auth/signup', authLimiter);
   }

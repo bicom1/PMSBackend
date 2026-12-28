@@ -57,6 +57,7 @@ function present(recording, actor, submission = null) {
     lastAutosavedAt: recording.lastAutosavedAt,
     error: recording.error || '',
     canEdit,
+    canDelete: actor?.role === ROLES.ADMIN || actor?.role === ROLES.CLINIC_MANAGER,
     createdAt: recording.createdAt,
     updatedAt: recording.updatedAt,
   };

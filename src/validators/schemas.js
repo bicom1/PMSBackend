@@ -354,7 +354,7 @@ export const reassignSchema = requestSchema({
 
 export const remarkTextSchema = requestSchema({
   params: z.object({ id: objectId }),
-  body: z.object({ text: z.string().trim().min(1).max(2000) }).strict(),
+  body: z.object({ text: z.string().trim().max(2000) }).strict(),
 });
 
 export const consultationSchema = requestSchema({

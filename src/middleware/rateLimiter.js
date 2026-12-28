@@ -5,6 +5,15 @@ export const globalLimiter = rateLimit({
   max: 600,
   standardHeaders: true,
   legacyHeaders: false,
+  skip: (req) => req.path === '/api/live',
+  message: { success: false, message: 'Too many requests. Try again later.' },
+});
+
+export const liveLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 3000,
+  standardHeaders: true,
+  legacyHeaders: false,
   message: { success: false, message: 'Too many requests. Try again later.' },
 });
 

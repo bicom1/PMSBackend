@@ -64,6 +64,7 @@ export async function loadRemarks(submissionIds, actor, anchorSubmission) {
         || actor.role === ROLES.CLINIC_MANAGER
       )
     ),
+    canDelete: actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER,
     versions: versions.filter((version) => String(version.remark) === String(remark._id)).map((version) => ({
       id: version._id,
       versionNumber: version.versionNumber,
