@@ -64,7 +64,13 @@ export async function loadRemarks(submissionIds, actor, anchorSubmission) {
         || actor.role === ROLES.CLINIC_MANAGER
       )
     ),
-    canDelete: actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER,
+    canDelete: actor.role === ROLES.ADMIN
+      || actor.role === ROLES.CLINIC_MANAGER
+      || (
+        actor.role === ROLES.DOCTOR
+        && String(remark.doctor) === String(actor._id)
+        && Boolean(anchorSubmission && doctorIsAssigned(actor, anchorSubmission))
+      ),
     versions: versions.filter((version) => String(version.remark) === String(remark._id)).map((version) => ({
       id: version._id,
       versionNumber: version.versionNumber,
@@ -187,12 +193,16 @@ export async function createRemark(submissionId, input, actor, req) {
 }
 
 export async function deleteRemark(remarkId, actor, req) {
-  if (![ROLES.CLINIC_MANAGER, ROLES.ADMIN].includes(actor.role)) {
-    throw new ApiError(403, 'Only a clinic manager can delete a doctor clinical remark');
-  }
   const remark = await DoctorRemark.findOne({ _id: remarkId, isDeleted: false });
   if (!remark) throw new ApiError(404, 'Clinical remark not found');
-  await getSubmissionForActor(actor, remark.submission);
+  const submission = await getSubmissionForActor(actor, remark.submission);
+  const staff = [ROLES.CLINIC_MANAGER, ROLES.ADMIN].includes(actor.role);
+  const ownRemark = actor.role === ROLES.DOCTOR
+    && String(remark.doctor) === String(actor._id)
+    && doctorIsAssigned(actor, submission);
+  if (!staff && !ownRemark) {
+    throw new ApiError(403, 'You can delete only the clinical remarks you added');
+  }
   remark.isDeleted = true;
   await remark.save();
   await writeAudit({

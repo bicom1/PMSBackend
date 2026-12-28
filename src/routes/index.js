@@ -150,10 +150,10 @@ export function registerRoutes(app) {
   app.get('/api/prescriptions/:id/pdf', requireAuth, authorize(...clinicalReaders), validate(schemas.idSchema), submissions.prescriptionPdf);
   app.post('/api/remarks/:id/versions', requireAuth, authorize(ROLES.DOCTOR, ROLES.CLINIC_MANAGER), validate(schemas.clinicalRemarkSchema), submissions.versionRemark);
   app.post('/api/voice/realtime-session', requireAuth, authorize(ROLES.DOCTOR, ROLES.CLINIC_MANAGER), voice.realtimeSession);
-  app.delete('/api/remarks/:id', requireAuth, authorize(ROLES.ADMIN, ROLES.CLINIC_MANAGER), validate(schemas.idSchema), submissions.deleteRemark);
+  app.delete('/api/remarks/:id', requireAuth, authorize(ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.DOCTOR), validate(schemas.idSchema), submissions.deleteRemark);
 
   app.patch('/api/voice-recordings/:id', requireAuth, authorize(ROLES.DOCTOR, ROLES.CLINIC_MANAGER), validate(schemas.voiceUpdateSchema), voice.update);
-  app.delete('/api/voice-recordings/:id', requireAuth, authorize(ROLES.ADMIN, ROLES.CLINIC_MANAGER), validate(schemas.idSchema), voice.remove);
+  app.delete('/api/voice-recordings/:id', requireAuth, authorize(ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.DOCTOR), validate(schemas.idSchema), voice.remove);
   app.post('/api/voice-recordings/:id/audio', requireAuth, authorize(ROLES.DOCTOR, ROLES.CLINIC_MANAGER), validate(schemas.idSchema), uploadVoiceAudio, voice.uploadAudio);
   app.get('/api/voice-recordings/:id/audio', requireAuth, authorize(...remarkReaders), validate(schemas.idSchema), voice.playAudio);
 

@@ -2,7 +2,7 @@ import path from 'path';
 import { VoiceRecording } from '../models/VoiceRecording.js';
 import { ApiError } from '../utils/ApiError.js';
 import { getStorage } from '../storage/index.js';
-import { assertCanWriteClinicalRemark, getSubmissionForActor } from './accessService.js';
+import { assertCanWriteClinicalRemark, doctorIsAssigned, getSubmissionForActor } from './accessService.js';
 import { writeAudit } from './auditService.js';
 import { AUDIT, ROLES } from '../constants/index.js';
 import { env } from '../config/env.js';
@@ -57,7 +57,9 @@ function present(recording, actor, submission = null) {
     lastAutosavedAt: recording.lastAutosavedAt,
     error: recording.error || '',
     canEdit,
-    canDelete: actor?.role === ROLES.ADMIN || actor?.role === ROLES.CLINIC_MANAGER,
+    canDelete: actor?.role === ROLES.ADMIN
+      || actor?.role === ROLES.CLINIC_MANAGER
+      || (actor?.role === ROLES.DOCTOR && String(recording.doctor) === String(actor?._id)),
     createdAt: recording.createdAt,
     updatedAt: recording.updatedAt,
   };
@@ -194,12 +196,16 @@ export async function saveVoiceAudio(id, file, actor, req, { asChunk = false, ch
 }
 
 export async function deleteVoiceRecording(id, actor, req) {
-  if (![ROLES.CLINIC_MANAGER, ROLES.ADMIN].includes(actor.role)) {
-    throw new ApiError(403, 'Only a clinic manager can delete a doctor clinical remark');
-  }
   const recording = await VoiceRecording.findOne({ _id: id, isDeleted: false });
   if (!recording) throw new ApiError(404, 'Clinical remark not found');
-  await getSubmissionForActor(actor, recording.submission);
+  const submission = await getSubmissionForActor(actor, recording.submission);
+  const staff = [ROLES.CLINIC_MANAGER, ROLES.ADMIN].includes(actor.role);
+  const ownRemark = actor.role === ROLES.DOCTOR
+    && String(recording.doctor) === String(actor._id)
+    && doctorIsAssigned(actor, submission);
+  if (!staff && !ownRemark) {
+    throw new ApiError(403, 'You can delete only the clinical remarks you added');
+  }
   recording.isDeleted = true;
   await recording.save();
   await writeAudit({

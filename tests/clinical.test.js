@@ -454,6 +454,42 @@ describe('booking, doctor access, clinical records, and documents', () => {
     expect(inbox.body.data.items).toHaveLength(0);
   });
 
+  it('lets a doctor delete only their own clinical remarks and discard a draft', async () => {
+    const { created } = await bookedSkin();
+    const id = created.body.data.submission.id;
+    const detail = await request(app).get(`/api/doctor/patients/${id}`).set('Authorization', `Bearer ${skinDoctor}`);
+    expect(detail.body.data.capabilities.canDeleteClinicalRemarks).toBe(true);
+
+    const own = await request(app).post(`/api/submissions/${id}/voice-recordings`).set('Authorization', `Bearer ${skinDoctor}`)
+      .send({ clientSessionId: 'doctor-own-remark', mimeType: 'text/plain', status: 'ready', transcriptDraft: 'Doctor note' });
+    expect(own.status).toBe(201);
+    expect(own.body.data.canDelete).toBe(true);
+
+    const draft = await request(app).post(`/api/submissions/${id}/voice-recordings`).set('Authorization', `Bearer ${skinDoctor}`)
+      .send({ clientSessionId: 'doctor-discard', mimeType: 'audio/webm', status: 'recording' });
+    expect(draft.status).toBe(201);
+    const discarded = await request(app).delete(`/api/voice-recordings/${draft.body.data.id}`).set('Authorization', `Bearer ${skinDoctor}`);
+    expect(discarded.status).toBe(200);
+
+    const managerRemark = await request(app).post(`/api/submissions/${id}/voice-recordings`).set('Authorization', `Bearer ${manager}`)
+      .send({ clientSessionId: 'manager-kept', mimeType: 'text/plain', status: 'ready', transcriptDraft: 'Manager note' });
+    const denied = await request(app).delete(`/api/voice-recordings/${managerRemark.body.data.id}`).set('Authorization', `Bearer ${skinDoctor}`);
+    expect(denied.status).toBe(403);
+
+    const removed = await request(app).delete(`/api/voice-recordings/${own.body.data.id}`).set('Authorization', `Bearer ${skinDoctor}`);
+    expect(removed.status).toBe(200);
+
+    const structured = await request(app).post(`/api/submissions/${id}/remarks`).set('Authorization', `Bearer ${skinDoctor}`)
+      .send({ categories: ['facial'], notes: 'Doctor structured note' });
+    expect(structured.status).toBe(201);
+    expect(structured.body.data.canDelete).toBe(true);
+    const removedStructured = await request(app).delete(`/api/remarks/${structured.body.data.id}`).set('Authorization', `Bearer ${skinDoctor}`);
+    expect(removedStructured.status).toBe(200);
+
+    const after = await request(app).get(`/api/submissions/${id}/voice-recordings`).set('Authorization', `Bearer ${skinDoctor}`);
+    expect(after.body.data.map((item) => item.id)).toEqual([managerRemark.body.data.id]);
+  });
+
   it('lets a clinic manager edit and delete the remarks they added', async () => {
     const created = await helpers.postIntake(app, manager, helpers.intakePayload(fx));
     const id = created.body.data.submission.id;

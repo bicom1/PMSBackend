@@ -328,7 +328,7 @@ function capabilitiesFor(actor, submission) {
     canViewClinical: actor.role !== ROLES.CLINIC_MANAGER,
     // Doctor clinical remarks tab (voice/notes): doctors, admin, and clinic managers.
     canViewClinicalRemarks: actor.role === ROLES.DOCTOR || actor.role === ROLES.ADMIN || actor.role === ROLES.CLINIC_MANAGER,
-    canDeleteClinicalRemarks: actor.role === ROLES.CLINIC_MANAGER || actor.role === ROLES.ADMIN,
+    canDeleteClinicalRemarks: actor.role === ROLES.CLINIC_MANAGER || actor.role === ROLES.ADMIN || assignedDoctor,
     canAddClinicalRemarks: assignedDoctor || actor.role === ROLES.CLINIC_MANAGER,
     canEditClinical: assignedDoctor,
     canUpdateConsultation: assignedDoctor || isStaff,
