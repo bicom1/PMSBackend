@@ -12,6 +12,7 @@ import { parsePaging, pageMeta, parseSort } from '../utils/http.js';
 import { presentSubmission } from '../utils/presenters.js';
 import { buildSubmissionFilter } from './submissionQuery.js';
 import { ROLES } from '../constants/index.js';
+import { departmentLabel, normalizeDepartmentCode } from '../utils/departments.js';
 
 const BASE_COLUMNS = [
   ['patientCode', 'Patient ID'],
@@ -53,7 +54,7 @@ async function rowsFor(docs, actor) {
       name: doc.patientName,
       phone: doc.contactNumber || doc.normalizedPhone,
       cnic: cnicByPatient.get(String(doc.patient)) || '',
-      department: doc.departmentCode,
+      department: departmentLabel(doc.departmentCode),
       procedure: doc.procedureName,
       doctor: doc.doctorName,
       referredBy: referred,
@@ -95,7 +96,10 @@ export async function listReport(query, actor) {
     Submission.countDocuments(filter),
   ]);
   return {
-    items: docs.map(presentSubmission),
+    items: docs.map((doc) => {
+      const presented = presentSubmission(doc);
+      return { ...presented, department: normalizeDepartmentCode(presented.department) };
+    }),
     rows: await rowsFor(docs, actor),
     meta: pageMeta(total, page, limit),
     includesClinical: actor.role === ROLES.ADMIN,
@@ -106,41 +110,52 @@ export async function getAnalytics(query, actor) {
   assertReportAccess(actor);
   const filter = await buildSubmissionFilter(query, actor);
   const minPatients = Number(query.minPatients) > 0 ? Number(query.minPatients) : 0;
-  const [perDay, perDoctor, perProcedure, conversion, doctorStats, departmentPatients] = await Promise.all([
-    Submission.aggregate([{ $match: filter }, { $group: { _id: '$formDate', count: { $sum: 1 } } }, { $sort: { _id: 1 } }]),
-    Submission.aggregate([{ $match: filter }, { $group: { _id: '$doctorName', booked: { $sum: { $cond: [{ $eq: ['$bookingStatus', 'BOOKED'] }, 1, 0] } }, notBooked: { $sum: { $cond: [{ $eq: ['$bookingStatus', 'NOT_BOOKED'] }, 1, 0] } } } }, { $sort: { booked: -1 } }]),
-    Submission.aggregate([{ $match: filter }, { $group: { _id: { department: '$departmentCode', procedure: '$procedureName' }, count: { $sum: 1 } } }, { $sort: { count: -1 } }]),
-    Submission.aggregate([{ $match: filter }, { $group: { _id: '$bookingStatus', count: { $sum: 1 } } }]),
+  const [[facet], departmentPatients] = await Promise.all([
     Submission.aggregate([
       { $match: filter },
       {
-        $group: {
-          _id: { doctor: '$doctorName', department: '$departmentCode', doctorId: '$doctor' },
-          registrations: { $sum: 1 },
-          booked: { $sum: { $cond: [{ $eq: ['$bookingStatus', 'BOOKED'] }, 1, 0] } },
-          notBooked: { $sum: { $cond: [{ $eq: ['$bookingStatus', 'NOT_BOOKED'] }, 1, 0] } },
-          pending: { $sum: { $cond: [{ $eq: ['$consultationStatus', 'PENDING'] }, 1, 0] } },
-          completed: { $sum: { $cond: [{ $eq: ['$consultationStatus', 'COMPLETED'] }, 1, 0] } },
+        $facet: {
+          perDay: [{ $group: { _id: '$formDate', count: { $sum: 1 } } }, { $sort: { _id: 1 } }],
+          perDoctor: [{ $group: { _id: '$doctorName', booked: { $sum: { $cond: [{ $eq: ['$bookingStatus', 'BOOKED'] }, 1, 0] } }, notBooked: { $sum: { $cond: [{ $eq: ['$bookingStatus', 'NOT_BOOKED'] }, 1, 0] } } } }, { $sort: { booked: -1 } }],
+          perProcedure: [{ $group: { _id: { department: '$departmentCode', procedure: '$procedureName' }, count: { $sum: 1 } } }, { $sort: { count: -1 } }],
+          conversion: [{ $group: { _id: '$bookingStatus', count: { $sum: 1 } } }],
+          doctorStats: [
+            {
+              $group: {
+                _id: { doctor: '$doctorName', department: '$departmentCode', doctorId: '$doctor' },
+                registrations: { $sum: 1 },
+                booked: { $sum: { $cond: [{ $eq: ['$bookingStatus', 'BOOKED'] }, 1, 0] } },
+                notBooked: { $sum: { $cond: [{ $eq: ['$bookingStatus', 'NOT_BOOKED'] }, 1, 0] } },
+                pending: { $sum: { $cond: [{ $eq: ['$consultationStatus', 'PENDING'] }, 1, 0] } },
+                completed: { $sum: { $cond: [{ $eq: ['$consultationStatus', 'COMPLETED'] }, 1, 0] } },
+              },
+            },
+            ...(minPatients ? [{ $match: { registrations: { $gte: minPatients } } }] : []),
+            { $sort: { registrations: -1 } },
+          ],
         },
       },
-      ...(minPatients ? [{ $match: { registrations: { $gte: minPatients } } }] : []),
-      { $sort: { registrations: -1 } },
     ]),
     Patient.aggregate([{ $match: { isDeleted: false } }, { $group: { _id: '$departmentCode', patients: { $sum: 1 } } }]),
   ]);
+  const perDay = facet?.perDay || [];
+  const perDoctor = facet?.perDoctor || [];
+  const perProcedure = facet?.perProcedure || [];
+  const conversion = facet?.conversion || [];
+  const doctorStats = facet?.doctorStats || [];
   const booked = conversion.find((item) => item._id === 'BOOKED')?.count || 0;
   const notBooked = conversion.find((item) => item._id === 'NOT_BOOKED')?.count || 0;
   const total = booked + notBooked;
   return {
     submissionsPerDay: perDay.map((item) => ({ date: item._id, count: item.count })),
     bookingsPerDoctor: perDoctor.map((item) => ({ doctor: item._id || 'Unassigned', booked: item.booked, notBooked: item.notBooked })),
-    proceduresPerDepartment: perProcedure.map((item) => ({ department: item._id.department, procedure: item._id.procedure || 'Unassigned', count: item.count })),
+    proceduresPerDepartment: perProcedure.map((item) => ({ department: normalizeDepartmentCode(item._id.department), procedure: item._id.procedure || 'Unassigned', count: item.count })),
     conversion: { booked, notBooked, rate: total ? Math.round((booked / total) * 1000) / 10 : 0 },
-    departmentPatients: departmentPatients.map((item) => ({ department: item._id, patients: item.patients })),
+    departmentPatients: departmentPatients.map((item) => ({ department: normalizeDepartmentCode(item._id), patients: item.patients })),
     doctorStats: doctorStats.map((item) => ({
       doctor: item._id.doctor || 'Unassigned',
       doctorId: item._id.doctorId || null,
-      department: item._id.department,
+      department: normalizeDepartmentCode(item._id.department),
       patients: item.registrations,
       registrations: item.registrations,
       booked: item.booked,

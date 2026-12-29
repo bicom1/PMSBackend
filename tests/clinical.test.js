@@ -487,7 +487,52 @@ describe('booking, doctor access, clinical records, and documents', () => {
     expect(removedStructured.status).toBe(200);
 
     const after = await request(app).get(`/api/submissions/${id}/voice-recordings`).set('Authorization', `Bearer ${skinDoctor}`);
-    expect(after.body.data.map((item) => item.id)).toEqual([managerRemark.body.data.id]);
+    expect(after.body.data).toEqual([]);
+    const managerList = await request(app).get(`/api/submissions/${id}/voice-recordings`).set('Authorization', `Bearer ${manager}`);
+    expect(managerList.body.data.map((item) => item.id)).toEqual([managerRemark.body.data.id]);
+  });
+
+  it('lets a clinic manager see every remark and hides other authors from a doctor', async () => {
+    const bothDoctor = await helpers.tokenFor(app, 'dr.both');
+    const created = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
+      visit: {
+        doctorIds: [String(fx.users.skinDoctor._id), String(fx.users.bothDoctor._id)],
+        doctorId: String(fx.users.skinDoctor._id),
+      },
+    }));
+    const id = created.body.data.submission.id;
+    await request(app).patch(`/api/submissions/${id}/booking`).set('Authorization', `Bearer ${manager}`).send({ status: 'BOOKED' });
+
+    const skinVoice = await request(app).post(`/api/submissions/${id}/voice-recordings`).set('Authorization', `Bearer ${skinDoctor}`)
+      .send({ clientSessionId: 'skin-own', mimeType: 'text/plain', status: 'ready', transcriptDraft: 'Skin doctor note' });
+    const bothVoice = await request(app).post(`/api/submissions/${id}/voice-recordings`).set('Authorization', `Bearer ${bothDoctor}`)
+      .send({ clientSessionId: 'both-own', mimeType: 'text/plain', status: 'ready', transcriptDraft: 'Both doctor note' });
+    const managerVoice = await request(app).post(`/api/submissions/${id}/voice-recordings`).set('Authorization', `Bearer ${manager}`)
+      .send({ clientSessionId: 'manager-own', mimeType: 'text/plain', status: 'ready', transcriptDraft: 'Manager note' });
+    const skinRemark = await request(app).post(`/api/submissions/${id}/remarks`).set('Authorization', `Bearer ${skinDoctor}`)
+      .send({ categories: ['facial'], notes: 'Skin structured note' });
+    const managerRemark = await request(app).post(`/api/submissions/${id}/remarks`).set('Authorization', `Bearer ${manager}`)
+      .send({ categories: ['facial'], notes: 'Manager structured note' });
+    expect([skinVoice.status, bothVoice.status, managerVoice.status, skinRemark.status, managerRemark.status]).toEqual([201, 201, 201, 201, 201]);
+
+    const managerView = await request(app).get(`/api/submissions/${id}`).set('Authorization', `Bearer ${manager}`);
+    expect(managerView.body.data.voiceRecordings.map((item) => item.transcriptDraft).sort()).toEqual([
+      'Both doctor note',
+      'Manager note',
+      'Skin doctor note',
+    ]);
+    expect(managerView.body.data.remarks.map((item) => item.versions[0].notes).sort()).toEqual([
+      'Manager structured note',
+      'Skin structured note',
+    ]);
+
+    const skinView = await request(app).get(`/api/doctor/patients/${id}`).set('Authorization', `Bearer ${skinDoctor}`);
+    expect(skinView.body.data.voiceRecordings.map((item) => item.transcriptDraft)).toEqual(['Skin doctor note']);
+    expect(skinView.body.data.remarks.map((item) => item.versions[0].notes)).toEqual(['Skin structured note']);
+
+    const bothView = await request(app).get(`/api/doctor/patients/${id}`).set('Authorization', `Bearer ${bothDoctor}`);
+    expect(bothView.body.data.voiceRecordings.map((item) => item.transcriptDraft)).toEqual(['Both doctor note']);
+    expect(bothView.body.data.remarks).toEqual([]);
   });
 
   it('lets a clinic manager edit and delete the remarks they added', async () => {

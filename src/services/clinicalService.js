@@ -44,7 +44,9 @@ export async function loadPrescriptions(submissionIds, actor, anchorSubmission) 
 }
 
 export async function loadRemarks(submissionIds, actor, anchorSubmission) {
-  const remarks = await DoctorRemark.find({ submission: { $in: submissionIds }, isDeleted: false }).sort({ createdAt: -1 });
+  const filter = { submission: { $in: submissionIds }, isDeleted: false };
+  if (actor.role === ROLES.DOCTOR) filter.doctor = actor._id;
+  const remarks = await DoctorRemark.find(filter).sort({ createdAt: -1 });
   const versions = await RemarkVersion.find({ remark: { $in: remarks.map((item) => item._id) } }).sort({ versionNumber: -1 });
   return remarks.map((remark) => ({
     id: remark._id,

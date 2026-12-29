@@ -164,4 +164,98 @@ describe('patient registration and identification', () => {
     const list = await request(app).get('/api/patients').set('Authorization', `Bearer ${manager}`);
     expect(list.body.items.filter((item) => item.patientCode === 'SKN-000001')).toHaveLength(1);
   });
+
+  it('restarts patient IDs from the start after old records are deleted', async () => {
+    const first = await helpers.postIntake(app, manager, helpers.intakePayload(fx));
+    const second = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
+      patient: { fullName: 'Hamza Khan', contactNumber: helpers.phone(2), cnic: helpers.cnic(2), gender: 'Male' },
+    }));
+    expect(first.body.data.patient.patientCode).toBe('SKN-000001');
+    expect(second.body.data.patient.patientCode).toBe('SKN-000002');
+
+    const { Patient } = await import('../src/models/Patient.js');
+    const { Submission } = await import('../src/models/Submission.js');
+    const { PatientIdCounter } = await import('../src/models/PatientIdCounter.js');
+    await Submission.deleteMany({});
+    await Patient.deleteMany({});
+    await PatientIdCounter.updateOne({ departmentCode: 'SKIN' }, { $set: { sequence: 10 } });
+
+    const restarted = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
+      patient: { fullName: 'New Patient', contactNumber: helpers.phone(3), cnic: helpers.cnic(3) },
+    }));
+    expect(restarted.status).toBe(201);
+    expect(restarted.body.data.patient.patientCode).toBe('SKN-000001');
+  });
+
+  it('restarts dental patient IDs from the start after old records are deleted', async () => {
+    const { Department } = await import('../src/models/Department.js');
+    const { Procedure } = await import('../src/models/Procedure.js');
+    const { PolicyNote } = await import('../src/models/PolicyNote.js');
+    const { PolicyVersion } = await import('../src/models/PolicyVersion.js');
+    const { POLICY_ITEMS } = await import('../src/constants/index.js');
+    const dental = await Department.create({ code: 'DENTAL', name: 'Dental Department', patientIdPrefix: 'DNT' });
+    fx.users.surgeryDoctor.departments = [dental._id];
+    await fx.users.surgeryDoctor.save();
+    const procedure = await Procedure.create({ name: 'Consultation', department: dental._id, departmentCode: 'DENTAL', provisional: true });
+    const policy = await PolicyNote.create({ key: 'PATIENT_ACK_DENTAL', title: 'Dental policy acknowledgement', isActive: true });
+    const version = await PolicyVersion.create({ policy: policy._id, version: 1, items: POLICY_ITEMS, createdBy: fx.users.admin._id });
+    policy.currentVersion = version._id;
+    await policy.save();
+
+    const dentalPayload = (serial) => helpers.intakePayload(fx, {
+      departmentCode: 'DENTAL',
+      policyVersionId: String(version._id),
+      patient: { fullName: `Dental ${serial}`, contactNumber: helpers.phone(20 + serial), cnic: helpers.cnic(20 + serial) },
+      visit: { procedureId: String(procedure._id), doctorId: String(fx.users.surgeryDoctor._id) },
+    });
+
+    const first = await helpers.postIntake(app, manager, dentalPayload(1));
+    expect(first.status).toBe(201);
+    expect(first.body.data.patient.patientCode).toBe('DNT-000001');
+
+    const { Patient } = await import('../src/models/Patient.js');
+    const { Submission } = await import('../src/models/Submission.js');
+    const { PatientIdCounter } = await import('../src/models/PatientIdCounter.js');
+    await Submission.deleteMany({ departmentCode: 'DENTAL' });
+    await Patient.deleteMany({ departmentCode: 'DENTAL' });
+    await PatientIdCounter.updateOne({ departmentCode: 'DENTAL' }, { $set: { sequence: 10 } }, { upsert: true });
+
+    const restarted = await helpers.postIntake(app, manager, dentalPayload(2));
+    expect(restarted.status).toBe(201);
+    expect(restarted.body.data.patient.patientCode).toBe('DNT-000001');
+  });
+
+  it('continues after the highest remaining ID when earlier records are deleted', async () => {
+    const first = await helpers.postIntake(app, manager, helpers.intakePayload(fx));
+    const second = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
+      patient: { fullName: 'Hamza Khan', contactNumber: helpers.phone(2), cnic: helpers.cnic(2), gender: 'Male' },
+    }));
+    expect(first.body.data.patient.patientCode).toBe('SKN-000001');
+    expect(second.body.data.patient.patientCode).toBe('SKN-000002');
+
+    const { Patient } = await import('../src/models/Patient.js');
+    const { Submission } = await import('../src/models/Submission.js');
+    await Submission.deleteMany({ patientCode: 'SKN-000001' });
+    await Patient.deleteMany({ patientCode: 'SKN-000001' });
+
+    const next = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
+      patient: { fullName: 'New Patient', contactNumber: helpers.phone(3), cnic: helpers.cnic(3) },
+    }));
+    expect(next.status).toBe(201);
+    expect(next.body.data.patient.patientCode).toBe('SKN-000003');
+  });
+
+  it('keeps later IDs only while those earlier records still exist', async () => {
+    await helpers.postIntake(app, manager, helpers.intakePayload(fx));
+    const second = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
+      patient: { fullName: 'Hamza Khan', contactNumber: helpers.phone(2), cnic: helpers.cnic(2), gender: 'Male' },
+    }));
+    expect(second.body.data.patient.patientCode).toBe('SKN-000002');
+
+    const third = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
+      patient: { fullName: 'New Patient', contactNumber: helpers.phone(3), cnic: helpers.cnic(3) },
+    }));
+    expect(third.status).toBe(201);
+    expect(third.body.data.patient.patientCode).toBe('SKN-000003');
+  });
 });

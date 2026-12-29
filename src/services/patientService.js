@@ -21,10 +21,62 @@ import { applyUnread, markRecordOpened, openedIdSet } from './recordViewService.
 import { AUDIT, BOOKING_STATUS, DEPARTMENT_CODES, GENDERS, ROLES } from '../constants/index.js';
 import { isDentalDepartment, normalizeDepartmentCode } from '../utils/departments.js';
 
+function sequenceFromPatientCode(patientCode, prefix) {
+  const match = String(patientCode || '').match(new RegExp(`^${prefix}-(\\d+)$`));
+  return match ? Number(match[1]) : 0;
+}
+
+function prefixRange(prefix) {
+  return { $gte: `${prefix}-`, $lt: `${prefix}-~` };
+}
+
+async function highestUsedSequence(prefix, session) {
+  const range = prefixRange(prefix);
+  const [patient, submission] = await Promise.all([
+    withSession(Patient.findOne({ patientCode: range }).sort({ patientCode: -1 }).select('patientCode').lean(), session),
+    withSession(Submission.findOne({ patientCode: range }).sort({ patientCode: -1 }).select('patientCode').lean(), session),
+  ]);
+  return Math.max(
+    sequenceFromPatientCode(patient?.patientCode, prefix),
+    sequenceFromPatientCode(submission?.patientCode, prefix),
+    0,
+  );
+}
+
+function isDuplicatePatientCode(error) {
+  if (error?.code !== 11000) return false;
+  const pattern = error.keyPattern || error.errorResponse?.keyPattern || {};
+  if (pattern.patientCode) return true;
+  const value = error.keyValue || error.errorResponse?.keyValue || {};
+  return Boolean(value.patientCode) && !value.cnicHash;
+}
+
 export async function nextPatientCode(departmentCode, session) {
   const code = normalizeDepartmentCode(departmentCode);
   const prefix = DEPARTMENT_CODES[code]?.prefix;
   if (!prefix) throw new ApiError(400, 'Unsupported department');
+
+  const highest = await highestUsedSequence(prefix, session);
+  const current = await withSession(
+    PatientIdCounter.findOne({ departmentCode: code }).select('sequence').lean(),
+    session,
+  );
+  const sequenceNow = current?.sequence || 0;
+
+  if (sequenceNow > highest) {
+    await PatientIdCounter.updateOne(
+      { departmentCode: code, sequence: sequenceNow },
+      { $set: { sequence: highest } },
+      mongoOpts(session),
+    );
+  } else if (sequenceNow < highest) {
+    await PatientIdCounter.findOneAndUpdate(
+      { departmentCode: code },
+      { $max: { sequence: highest } },
+      mongoOpts(session, { upsert: true, setDefaultsOnInsert: true }),
+    );
+  }
+
   const counter = await PatientIdCounter.findOneAndUpdate(
     { departmentCode: code },
     { $inc: { sequence: 1 } },
@@ -237,36 +289,42 @@ export async function preparePatientForSubmission(payload, department, actor, se
     });
   }
 
-  const patientCode = await nextPatientCode(department.code, session);
   let patient;
-  try {
-    const created = await Patient.create([{
-      patientCode,
-      department: department._id,
-      departmentCode: department.code,
-      fullName: payload.patient.fullName.trim(),
-      normalizedName: normalized,
-      contactNumber: payload.patient.contactNumber.trim(),
-      normalizedPhone,
-      cnicEncrypted: encryptString(cnicDigits),
-      cnicHash,
-      cnicLast4: cnicDigits.slice(-4),
-      dateOfBirth: payload.patient.dateOfBirth || '',
-      gender: payload.patient.gender || '',
-      nationality: payload.patient.nationality || '',
-      occupation: payload.patient.occupation || '',
-      occupationOther: payload.patient.occupationOther || '',
-      city: payload.patient.city || '',
-      address: String(payload.patient.address || '').trim(),
-      createdBy: actor._id,
-    }], mongoOpts(session));
-    patient = created[0];
-  } catch (error) {
-    if (error?.code === 11000) {
-      throw new ApiError(409, 'A patient with this CNIC already exists in the department.');
+  let patientCode = '';
+  for (let attempt = 0; attempt < 25; attempt += 1) {
+    patientCode = await nextPatientCode(department.code, session);
+    try {
+      const created = await Patient.create([{
+        patientCode,
+        department: department._id,
+        departmentCode: department.code,
+        fullName: payload.patient.fullName.trim(),
+        normalizedName: normalized,
+        contactNumber: payload.patient.contactNumber.trim(),
+        normalizedPhone,
+        cnicEncrypted: encryptString(cnicDigits),
+        cnicHash,
+        cnicLast4: cnicDigits.slice(-4),
+        dateOfBirth: payload.patient.dateOfBirth || '',
+        gender: payload.patient.gender || '',
+        nationality: payload.patient.nationality || '',
+        occupation: payload.patient.occupation || '',
+        occupationOther: payload.patient.occupationOther || '',
+        city: payload.patient.city || '',
+        address: String(payload.patient.address || '').trim(),
+        createdBy: actor._id,
+      }], mongoOpts(session));
+      patient = created[0];
+      break;
+    } catch (error) {
+      if (isDuplicatePatientCode(error)) continue;
+      if (error?.code === 11000) {
+        throw new ApiError(409, 'A patient with this CNIC already exists in the department.');
+      }
+      throw error;
     }
-    throw error;
   }
+  if (!patient) throw new ApiError(409, 'Could not allocate a patient ID. Please try again.');
   await writeAudit({
     actor,
     action: AUDIT.PATIENT_CREATED,

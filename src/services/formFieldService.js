@@ -26,7 +26,7 @@ export async function ensureFormFields() {
   );
   await FormField.updateMany(
     { key: 'doctorId', isSystem: true },
-    { $set: { isActive: true, placeholder: 'Select doctors', label: 'Doctors' } },
+    { $set: { isActive: false, placeholder: 'Select doctors', label: 'Doctors' } },
   );
   await FormField.updateMany(
     { key: 'procedureId', isSystem: true, departmentCode: { $ne: 'SKIN' } },

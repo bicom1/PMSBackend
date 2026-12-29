@@ -1,6 +1,12 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import ExcelJS from 'exceljs';
+import { Department } from '../src/models/Department.js';
+import { Procedure } from '../src/models/Procedure.js';
+import { User } from '../src/models/User.js';
+import { PolicyNote } from '../src/models/PolicyNote.js';
+import { PolicyVersion } from '../src/models/PolicyVersion.js';
+import { POLICY_ITEMS } from '../src/constants/index.js';
 
 let app;
 let helpers;
@@ -119,10 +125,22 @@ describe('administration, audit, and reports', () => {
 
   it('filters reports and keeps clinical columns admin-only', async () => {
     const skin = await helpers.postIntake(app, manager, helpers.intakePayload(fx));
-    await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
-      departmentCode: 'SURGERY',
+    const dentalDept = await Department.create({ code: 'DENTAL', name: 'Dental Department', patientIdPrefix: 'DNT' });
+    const dentalProcedure = await Procedure.create({ name: 'Consultation', department: dentalDept._id, departmentCode: 'DENTAL', provisional: true });
+    await User.updateOne({ _id: fx.users.surgeryDoctor._id }, { $addToSet: { departments: dentalDept._id } });
+    const dentalPolicy = await PolicyNote.create({ key: 'PATIENT_ACK_DENTAL', title: 'Dental policy acknowledgement', isActive: true });
+    const dentalPolicyVersion = await PolicyVersion.create({ policy: dentalPolicy._id, version: 1, items: POLICY_ITEMS, createdBy: fx.users.admin._id });
+    dentalPolicy.currentVersion = dentalPolicyVersion._id;
+    await dentalPolicy.save();
+    const dentalPayload = helpers.intakePayload(fx, {
+      departmentCode: 'DENTAL',
       patient: { fullName: 'Sana Malik', contactNumber: helpers.phone(4), cnic: helpers.cnic(4) },
-    }));
+      visit: { doctorId: String(fx.users.surgeryDoctor._id), procedureId: String(dentalProcedure._id) },
+      surgeryDetails: { anesthesiaType: 'general', diet: 'npo', bloodTestStatus: 'pending', locationOfSurgery: 'ot_1', mri: 'not_required', surgeryCost: 80000, followUpSessions: 1 },
+    });
+    dentalPayload.policyVersionId = String(dentalPolicyVersion._id);
+    const dentalIntake = await helpers.postIntake(app, manager, dentalPayload);
+    expect(dentalIntake.status).toBe(201);
     await request(app).patch(`/api/submissions/${skin.body.data.submission.id}/booking`).set('Authorization', `Bearer ${manager}`).send({ status: 'BOOKED' });
     const doctor = await helpers.tokenFor(app, 'dr.skin');
     await request(app).post(`/api/submissions/${skin.body.data.submission.id}/prescriptions`).set('Authorization', `Bearer ${doctor}`).send({
@@ -131,6 +149,13 @@ describe('administration, audit, and reports', () => {
     });
     const filtered = await request(app).get('/api/reports?departmentCode=SKIN&bookingStatus=BOOKED').set('Authorization', `Bearer ${manager}`);
     expect(filtered.body.meta.total).toBe(1);
+    const dental = await request(app).get('/api/reports?departmentCode=DENTAL').set('Authorization', `Bearer ${manager}`);
+    expect(dental.status).toBe(200);
+    expect(dental.body.meta.total).toBe(1);
+    expect(dental.body.items[0].department).toBe('DENTAL');
+    expect(dental.body.rows[0].department).toBe('Dental');
+    const surgeryAlias = await request(app).get('/api/reports?departmentCode=SURGERY').set('Authorization', `Bearer ${manager}`);
+    expect(surgeryAlias.body.meta.total).toBe(1);
     const managerCsv = await request(app).get('/api/reports/export.csv?departmentCode=SKIN').set('Authorization', `Bearer ${manager}`);
     expect(managerCsv.status).toBe(200);
     expect(managerCsv.text).toContain('Ayesha Khan');

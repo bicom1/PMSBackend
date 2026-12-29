@@ -65,9 +65,15 @@ function present(recording, actor, submission = null) {
   };
 }
 
+function doctorCanSeeRecording(actor, recording) {
+  return actor?.role !== ROLES.DOCTOR || String(recording.doctor) === String(actor._id);
+}
+
 export async function listVoiceRecordings(submissionId, actor) {
   const submission = await getSubmissionForActor(actor, submissionId);
-  const items = await VoiceRecording.find({ submission: submission._id, isDeleted: false }).sort({ recordedOn: -1, createdAt: -1 });
+  const filter = { submission: submission._id, isDeleted: false };
+  if (actor.role === ROLES.DOCTOR) filter.doctor = actor._id;
+  const items = await VoiceRecording.find(filter).sort({ recordedOn: -1, createdAt: -1 });
   return items.map((item) => present(item, actor, submission));
 }
 
@@ -223,6 +229,9 @@ export async function readVoiceAudio(id, actor, req) {
   const recording = await VoiceRecording.findOne({ _id: id, isDeleted: false });
   if (!recording) throw new ApiError(404, 'Voice recording not found');
   await getSubmissionForActor(actor, recording.submission);
+  if (!doctorCanSeeRecording(actor, recording)) {
+    throw new ApiError(403, 'You can open only the clinical remarks you added');
+  }
   if (!recording.storageKey) throw new ApiError(404, 'Audio is not available yet');
   const storage = await getStorage();
   const buffer = await storage.openFile(recording.storageKey);

@@ -82,7 +82,7 @@ export async function getPublicIntakeBundle(rawCode) {
   const department = await Department.findOne({ code: departmentCode, isActive: true }).lean();
   if (!department) throw new ApiError(404, 'Department not found');
 
-  const [policy, fields, occupations, nationalities, cities, referrals, procedures, doctors] = await Promise.all([
+  const [policy, fields, occupations, nationalities, cities, referrals, procedures] = await Promise.all([
     getCurrentPolicy(departmentCode),
     FormField.find({ departmentCode, isActive: true }).sort({ section: 1, sortOrder: 1, label: 1 }).limit(300).lean(),
     MasterData.find({ type: 'OCCUPATION', isActive: true }).sort({ sortOrder: 1, label: 1 }).limit(300).lean(),
@@ -90,7 +90,6 @@ export async function getPublicIntakeBundle(rawCode) {
     MasterData.find({ type: 'CITY', isActive: true }).sort({ sortOrder: 1, label: 1 }).limit(300).lean(),
     MasterData.find({ type: 'REFERRAL_SOURCE', isActive: true }).sort({ sortOrder: 1, label: 1 }).limit(300).lean(),
     Procedure.find({ departmentCode, isActive: true }).sort({ name: 1 }).limit(300).lean(),
-    User.find({ role: ROLES.DOCTOR, isActive: true, departments: department._id }).select('fullName username departments').limit(100).lean(),
   ]);
 
   let dentalMasters = {};
@@ -103,8 +102,7 @@ export async function getPublicIntakeBundle(rawCode) {
   }
 
   const formFields = (fields || []).filter((field) => (
-    field.key !== 'doctorId'
-    && String(field.label || '').trim().toLowerCase() !== 'xyz'
+    String(field.label || '').trim().toLowerCase() !== 'xyz'
     && field.key !== 'xyz'
   ));
 
@@ -125,13 +123,7 @@ export async function getPublicIntakeBundle(rawCode) {
       ...dentalMasters,
     },
     procedures: procedures.map((item) => ({ id: item._id, name: item.name, value: String(item._id), label: item.name })),
-    doctors: doctors.map((item) => ({
-      id: item._id,
-      fullName: item.fullName,
-      value: String(item._id),
-      label: item.fullName || item.username,
-      departments: [{ id: department._id, code: department.code }],
-    })),
+    doctors: [],
   };
   cacheSet(`public-intake:${departmentCode}`, data, BUNDLE_TTL_MS);
   return data;

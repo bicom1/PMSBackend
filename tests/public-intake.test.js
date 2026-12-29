@@ -44,7 +44,8 @@ describe('public QR intake', () => {
     const manager = await helpers.tokenFor(app, 'reception');
     const staffFields = await request(app).get('/api/form-fields').query({ departmentCode: 'SKIN', active: 'true' }).set('Authorization', `Bearer ${manager}`);
     expect(staffFields.status).toBe(200);
-    expect((staffFields.body.data || []).some((field) => field.key === 'doctorId')).toBe(true);
+    expect((staffFields.body.data || []).some((field) => field.key === 'doctorId')).toBe(false);
+    expect((staffFields.body.data || []).map((field) => field.key).sort()).toEqual((skin.body.data.formFields || []).map((field) => field.key).sort());
     expect((skin.body.data.formFields || []).some((field) => field.key === 'referredBy')).toBe(true);
     expect((skin.body.data.formFields || []).some((field) => field.key === 'formDate')).toBe(true);
     expect((skin.body.data.formFields || []).some((field) => field.key === 'xyz')).toBe(false);

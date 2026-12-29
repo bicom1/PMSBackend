@@ -20,16 +20,12 @@ async function recentWithUnread(recent, actor) {
   return applyUnread(presented, await openedIdSet(actor._id, 'SUBMISSION', ids));
 }
 
-async function departmentBreakdown() {
-  const [patients, submissions] = await Promise.all([
-    Patient.aggregate([{ $match: { isDeleted: false } }, { $group: { _id: '$departmentCode', count: { $sum: 1 } } }]),
-    Submission.aggregate([{ $match: { isDeleted: false } }, { $group: { _id: { department: '$departmentCode', status: '$bookingStatus' }, count: { $sum: 1 } } }]),
-  ]);
+async function departmentBreakdown(patientRows, submissionRows) {
   return ['SKIN', 'DENTAL'].map((code) => ({
     department: code,
-    patients: patients.find((item) => item._id === code)?.count || 0,
-    booked: submissions.find((item) => item._id.department === code && item._id.status === 'BOOKED')?.count || 0,
-    notBooked: submissions.find((item) => item._id.department === code && item._id.status === 'NOT_BOOKED')?.count || 0,
+    patients: patientRows.find((item) => item._id === code)?.count || 0,
+    booked: submissionRows.find((item) => item._id.department === code && item._id.status === 'BOOKED')?.count || 0,
+    notBooked: submissionRows.find((item) => item._id.department === code && item._id.status === 'NOT_BOOKED')?.count || 0,
   }));
 }
 
@@ -61,25 +57,39 @@ export async function managerDashboard(actor) {
     throw new ApiError(403, 'You do not have permission to view this dashboard');
   }
   const today = clinicToday();
-  const [totalPatients, totalSubmissions, booked, notBooked, todayRegistrations, recent, departmentStats, analytics, formScans] = await Promise.all([
-    Patient.countDocuments({ isDeleted: false }),
-    Submission.countDocuments({ isDeleted: false }),
-    Submission.countDocuments({ isDeleted: false, bookingStatus: BOOKING_STATUS.BOOKED }),
-    Submission.countDocuments({ isDeleted: false, bookingStatus: BOOKING_STATUS.NOT_BOOKED }),
-    Submission.countDocuments({ isDeleted: false, formDate: today }),
+  const [patientRows, submissionFacet, recent, analytics, formScans] = await Promise.all([
+    Patient.aggregate([{ $match: { isDeleted: false } }, { $group: { _id: '$departmentCode', count: { $sum: 1 } } }]),
+    Submission.aggregate([
+      { $match: { isDeleted: false } },
+      {
+        $facet: {
+          totals: [{
+            $group: {
+              _id: null,
+              total: { $sum: 1 },
+              booked: { $sum: { $cond: [{ $eq: ['$bookingStatus', BOOKING_STATUS.BOOKED] }, 1, 0] } },
+              notBooked: { $sum: { $cond: [{ $eq: ['$bookingStatus', BOOKING_STATUS.NOT_BOOKED] }, 1, 0] } },
+              today: { $sum: { $cond: [{ $eq: ['$formDate', today] }, 1, 0] } },
+            },
+          }],
+          byDepartment: [{ $group: { _id: { department: '$departmentCode', status: '$bookingStatus' }, count: { $sum: 1 } } }],
+        },
+      },
+    ]),
     Submission.find({ isDeleted: false }).sort({ createdAt: -1 }).limit(8).lean(),
-    departmentBreakdown(),
     getAnalytics({}, actor),
     formScanStats(actor),
   ]);
+  const totals = submissionFacet[0]?.totals?.[0] || { total: 0, booked: 0, notBooked: 0, today: 0 };
+  const totalPatients = patientRows.reduce((sum, item) => sum + (item.count || 0), 0);
   return {
     totalPatients,
-    totalSubmissions,
-    booked,
-    notBooked,
-    todayRegistrations,
+    totalSubmissions: totals.total || 0,
+    booked: totals.booked || 0,
+    notBooked: totals.notBooked || 0,
+    todayRegistrations: totals.today || 0,
     recent: await recentWithUnread(recent, actor),
-    departmentStats,
+    departmentStats: departmentBreakdown(patientRows, submissionFacet[0]?.byDepartment || []),
     analytics,
     formScans,
   };
@@ -117,11 +127,18 @@ export async function doctorDashboard(actor) {
 
 export async function adminDashboard(actor) {
   if (actor.role !== ROLES.ADMIN) throw new ApiError(403, 'You do not have permission to view this dashboard');
-  const [base, users, doctors, managers] = await Promise.all([
+  const [base, roleCounts] = await Promise.all([
     managerDashboard(actor),
-    User.countDocuments({ isActive: true }),
-    User.countDocuments({ role: ROLES.DOCTOR, isActive: true }),
-    User.countDocuments({ role: ROLES.CLINIC_MANAGER, isActive: true }),
+    User.aggregate([
+      { $match: { isActive: true } },
+      { $group: { _id: '$role', count: { $sum: 1 } } },
+    ]),
   ]);
-  return { ...base, activeUsers: users, doctors, managers };
+  const countFor = (role) => roleCounts.find((item) => item._id === role)?.count || 0;
+  return {
+    ...base,
+    activeUsers: roleCounts.reduce((sum, item) => sum + (item.count || 0), 0),
+    doctors: countFor(ROLES.DOCTOR),
+    managers: countFor(ROLES.CLINIC_MANAGER),
+  };
 }
