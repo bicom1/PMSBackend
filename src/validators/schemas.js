@@ -149,7 +149,7 @@ export const settingsSchema = requestSchema({
 const patientBody = z.object({
   fullName: z.string().trim().min(2).max(120),
   contactNumber: z.string().trim().min(7).max(24),
-  cnic: z.string().trim().min(6).max(24),
+  cnic: z.string().trim().max(24).optional().or(z.literal('')),
   dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal('')),
   gender: z.enum(GENDERS).optional().or(z.literal('')),
   nationality: z.string().trim().max(80).optional().or(z.literal('')),
@@ -263,7 +263,7 @@ export const identifySchema = requestSchema({
     departmentCode: z.enum(['SKIN', 'DENTAL', 'SURGERY']),
     fullName: z.string().trim().min(2).max(120),
     contactNumber: z.string().trim().min(7).max(24),
-    cnic: z.string().trim().min(6).max(24),
+    cnic: z.string().trim().max(24).optional().or(z.literal('')),
   }).strict(),
 });
 
@@ -273,6 +273,8 @@ export const submissionSchema = requestSchema({
     mode: z.enum(['new', 'attach']),
     existingPatientId: objectId.optional(),
     acknowledgePhoneConflict: z.boolean().optional(),
+    acknowledgeExistingMatch: z.boolean().optional(),
+    householdPatientId: objectId.optional(),
     confirmIdentityLink: z.boolean().optional(),
     acceptPhoneUpdate: z.boolean().optional(),
     correction: z.object({ reason: z.string().max(400) }).strict().optional(),

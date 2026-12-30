@@ -122,7 +122,7 @@ export const MASTER_TYPE_KEYS = MASTER_TYPES.map((item) => item.type);
 export const POLICY_ITEMS = [
   'All fees should be paid before the start of the procedure.',
   'Take the invoice from the counter on the 3rd floor.',
-  'CNIC is mandatory at the time of registration.',
+  'CNIC is optional. Phone number is required at the time of registration.',
   'Follow-up appointments should be booked beforehand.',
   'Blood tests, labs and 30% to 50% advance are mandatory as per surgeon and anesthetist requirement.',
   'Cancellation of the dental procedure will result in zero refund of the advance.',

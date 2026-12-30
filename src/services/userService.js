@@ -27,7 +27,7 @@ async function assertDepartments(role, departmentIds) {
 }
 
 export async function listDoctors(query = {}) {
-  return cacheWrap(catalogCacheKey('doctors', query), 5 * 60_000, async () => {
+  return cacheWrap(catalogCacheKey('doctors', query), 30 * 60_000, async () => {
     const filter = { role: ROLES.DOCTOR, isActive: true };
     if (query.departmentId) {
       filter.departments = query.departmentId;

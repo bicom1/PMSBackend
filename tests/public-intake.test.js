@@ -58,6 +58,25 @@ describe('public QR intake', () => {
     expect(unknown.status).toBe(400);
   });
 
+  it('lets a scanned form submit when CNIC is left empty', async () => {
+    const created = await request(app)
+      .post('/api/public/intake')
+      .send({
+        departmentCode: 'SKIN',
+        mode: 'new',
+        policyVersionId: String(fx.policyVersions.skin._id),
+        policyAcknowledged: true,
+        patient: {
+          fullName: 'Ayesha Khan',
+          contactNumber: '03001234567',
+          cnic: '',
+        },
+        visit: { referredBy: 'walk_in', formDate: clinicToday() },
+      });
+    expect(created.status).toBe(201);
+    expect(created.body.data.patient.patientCode).toMatch(/^SKN-/);
+  });
+
   it('lets a patient submit the scanned Skin form without login', async () => {
     const created = await request(app)
       .post('/api/public/intake')

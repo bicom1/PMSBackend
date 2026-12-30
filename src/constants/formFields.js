@@ -17,7 +17,7 @@ function field(departmentCode, partial) {
 const shared = (departmentCode) => [
   field(departmentCode, { key: 'contactNumber', label: 'Contact number', section: 'identification', fieldType: 'tel', required: true, placeholder: '0300 1234567', sortOrder: 10 }),
   field(departmentCode, { key: 'fullName', label: 'Patient name', section: 'identification', fieldType: 'text', required: true, placeholder: 'Full name', sortOrder: 20 }),
-  field(departmentCode, { key: 'cnic', label: 'CNIC / Passport', section: 'identification', fieldType: 'text', required: true, placeholder: '12345-1234567-1', sortOrder: 30 }),
+  field(departmentCode, { key: 'cnic', label: 'CNIC / Passport (optional)', section: 'identification', fieldType: 'text', required: false, placeholder: '12345-1234567-1', sortOrder: 30 }),
   field(departmentCode, { key: 'dateOfBirth', label: 'Date of birth', section: 'personal', fieldType: 'date', required: true, sortOrder: 10 }),
   field(departmentCode, { key: 'age', label: 'Age', section: 'personal', fieldType: 'age', sortOrder: 20 }),
   field(departmentCode, { key: 'gender', label: 'Gender', section: 'personal', fieldType: 'select', optionsSource: 'GENDER', required: true, sortOrder: 30 }),

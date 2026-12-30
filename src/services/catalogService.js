@@ -10,7 +10,7 @@ import { AUDIT, MASTER_TYPES } from '../constants/index.js';
 import { cacheInvalidate, cacheWrap, catalogCacheKey } from '../utils/ttlCache.js';
 
 const PROFILE_TYPE = 'NATIONALITY';
-const CATALOG_TTL_MS = 5 * 60_000;
+const CATALOG_TTL_MS = 30 * 60_000;
 
 export function invalidateCatalogCache() {
   cacheInvalidate('catalog:');

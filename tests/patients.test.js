@@ -45,6 +45,36 @@ describe('patient registration and identification', () => {
     expect(list.body.meta.total).toBe(2);
   });
 
+  it('registers a patient when CNIC is left empty', async () => {
+    const created = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
+      patient: { cnic: '', contactNumber: helpers.phone(11), fullName: 'No Cnic Patient' },
+    }));
+    expect(created.status).toBe(201);
+    expect(created.body.data.patient.patientCode).toBe('SKN-000001');
+    expect(created.body.data.patient.cnic || '').toBe('');
+  });
+
+  it('adds a family member on the same phone with a related ID', async () => {
+    const first = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
+      patient: { cnic: '', contactNumber: helpers.phone(12), fullName: 'Ayesha Khan' },
+    }));
+    expect(first.body.data.patient.patientCode).toBe('SKN-000001');
+    const blocked = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
+      patient: { fullName: 'Hamza Khan', cnic: '', gender: 'Male', contactNumber: helpers.phone(12) },
+    }));
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.errors.code).toBe('PHONE_CONFLICT');
+    expect(blocked.body.errors.phoneConflicts[0].fullName).toBe('Ayesha Khan');
+    const family = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
+      acknowledgePhoneConflict: true,
+      householdPatientId: first.body.data.patient.id,
+      patient: { fullName: 'Hamza Khan', cnic: '', gender: 'Male', contactNumber: helpers.phone(12) },
+    }));
+    expect(family.status).toBe(201);
+    expect(family.body.data.patient.patientCode).toBe('SKN-000001.1');
+    expect(family.body.data.patient.id).not.toBe(first.body.data.patient.id);
+  });
+
   it('does not treat a shared phone number as the same person', async () => {
     await helpers.postIntake(app, manager, helpers.intakePayload(fx));
     const blocked = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
@@ -62,7 +92,14 @@ describe('patient registration and identification', () => {
 
   it('attaches when the CNIC matches even if the name differs', async () => {
     const first = await helpers.postIntake(app, manager, helpers.intakePayload(fx));
+    const blocked = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
+      patient: { fullName: 'Sara Khan' },
+    }));
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.errors.code).toBe('EXISTING_PATIENT');
     const second = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
+      mode: 'attach',
+      existingPatientId: first.body.data.patient.id,
       patient: { fullName: 'Sara Khan' },
     }));
     expect(second.status).toBe(201);
@@ -70,6 +107,25 @@ describe('patient registration and identification', () => {
     expect(second.body.data.patient.patientCode).toBe('SKN-000001');
     expect(second.body.data.patient.fullName).toBe('Sara Khan');
     expect(first.body.data.patient.patientCode).toBe('SKN-000001');
+  });
+
+  it('can register a matching patient as a new record when asked', async () => {
+    const first = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
+      patient: { cnic: '', contactNumber: helpers.phone(21), fullName: 'Repeat Patient' },
+    }));
+    const blocked = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
+      patient: { cnic: '', contactNumber: helpers.phone(21), fullName: 'Repeat Patient' },
+    }));
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.errors.code).toBe('EXISTING_PATIENT');
+    const created = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
+      acknowledgeExistingMatch: true,
+      patient: { cnic: '', contactNumber: helpers.phone(21), fullName: 'Repeat Patient' },
+    }));
+    expect(created.status).toBe(201);
+    expect(created.body.data.returningPatient).toBe(false);
+    expect(created.body.data.patient.patientCode).toBe('SKN-000002');
+    expect(created.body.data.patient.id).not.toBe(first.body.data.patient.id);
   });
 
   it('links Skin and Surgery on the same CNIC even when the name differs', async () => {
@@ -144,7 +200,7 @@ describe('patient registration and identification', () => {
     }));
     expect(badPhone.status).toBe(400);
     const badCnic = await helpers.postIntake(app, manager, helpers.intakePayload(fx, {
-      patient: { cnic: '12345' },
+      patient: { contactNumber: helpers.phone(19), cnic: '12345' },
     }));
     expect(badCnic.status).toBe(400);
   });

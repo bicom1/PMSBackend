@@ -18,7 +18,7 @@ import { cacheGet, cacheSet } from '../utils/ttlCache.js';
 const QR_USERNAME = 'qr.intake';
 const QR_EMAIL = 'qr-intake@internal.local';
 let cachedActor = null;
-const BUNDLE_TTL_MS = 5 * 60_000;
+const BUNDLE_TTL_MS = 30 * 60_000;
 
 function lockedDepartment(rawCode) {
   const departmentCode = normalizeDepartmentCode(rawCode);
@@ -79,10 +79,11 @@ export async function getPublicIntakeBundle(rawCode) {
   const hit = cacheGet(`public-intake:${departmentCode}`);
   if (hit) return hit;
 
-  const department = await Department.findOne({ code: departmentCode, isActive: true }).lean();
-  if (!department) throw new ApiError(404, 'Department not found');
-
-  const [policy, fields, occupations, nationalities, cities, referrals, procedures] = await Promise.all([
+  const dentalTypes = departmentCode === 'DENTAL'
+    ? ['ANESTHESIA_TYPE', 'DIET', 'BLOOD_TEST_STATUS', 'SURGERY_LOCATION', 'MRI_STATUS']
+    : [];
+  const [department, policy, fields, occupations, nationalities, cities, referrals, procedures, ...dentalLists] = await Promise.all([
+    Department.findOne({ code: departmentCode, isActive: true }).lean(),
     getCurrentPolicy(departmentCode),
     FormField.find({ departmentCode, isActive: true }).sort({ section: 1, sortOrder: 1, label: 1 }).limit(300).lean(),
     MasterData.find({ type: 'OCCUPATION', isActive: true }).sort({ sortOrder: 1, label: 1 }).limit(300).lean(),
@@ -90,16 +91,12 @@ export async function getPublicIntakeBundle(rawCode) {
     MasterData.find({ type: 'CITY', isActive: true }).sort({ sortOrder: 1, label: 1 }).limit(300).lean(),
     MasterData.find({ type: 'REFERRAL_SOURCE', isActive: true }).sort({ sortOrder: 1, label: 1 }).limit(300).lean(),
     Procedure.find({ departmentCode, isActive: true }).sort({ name: 1 }).limit(300).lean(),
+    ...dentalTypes.map((type) => MasterData.find({ type, isActive: true }).sort({ sortOrder: 1, label: 1 }).limit(300).lean()),
   ]);
+  if (!department) throw new ApiError(404, 'Department not found');
 
-  let dentalMasters = {};
-  if (departmentCode === 'DENTAL') {
-    const types = ['ANESTHESIA_TYPE', 'DIET', 'BLOOD_TEST_STATUS', 'SURGERY_LOCATION', 'MRI_STATUS'];
-    const lists = await Promise.all(types.map((type) => (
-      MasterData.find({ type, isActive: true }).sort({ sortOrder: 1, label: 1 }).limit(300).lean()
-    )));
-    types.forEach((type, index) => { dentalMasters[type] = lists[index]; });
-  }
+  const dentalMasters = {};
+  dentalTypes.forEach((type, index) => { dentalMasters[type] = dentalLists[index]; });
 
   const formFields = (fields || []).filter((field) => (
     String(field.label || '').trim().toLowerCase() !== 'xyz'

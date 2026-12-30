@@ -14,6 +14,7 @@ import { normalizeName, escapeRegex } from '../utils/strings.js';
 import { calculateAge, clinicToday, isIsoDate } from '../utils/dates.js';
 import { mongoOpts, withSession, withTransaction } from '../utils/transaction.js';
 import { parsePaging, pageMeta } from '../utils/http.js';
+import { cacheWrap, catalogCacheKey } from '../utils/ttlCache.js';
 import { presentPatient } from '../utils/presenters.js';
 import { writeAudit } from './auditService.js';
 import { assertCanAccessPatient } from './accessService.js';
@@ -22,8 +23,34 @@ import { AUDIT, BOOKING_STATUS, DEPARTMENT_CODES, GENDERS, ROLES } from '../cons
 import { isDentalDepartment, normalizeDepartmentCode } from '../utils/departments.js';
 
 function sequenceFromPatientCode(patientCode, prefix) {
-  const match = String(patientCode || '').match(new RegExp(`^${prefix}-(\\d+)$`));
+  const match = String(patientCode || '').match(new RegExp(`^${prefix}-(\\d+)(?:\\.\\d+)?$`));
   return match ? Number(match[1]) : 0;
+}
+
+function householdRootCode(patientCode) {
+  return String(patientCode || '').replace(/\.\d+$/, '');
+}
+
+function readCnic(patient) {
+  if (!patient?.cnicEncrypted) return '';
+  try {
+    return formatCnic(decryptString(patient.cnicEncrypted));
+  } catch {
+    return '';
+  }
+}
+
+function resolveCnic(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return { digits: '', hash: '', encrypted: '', last4: '' };
+  const digits = normalizeCnic(text);
+  if (!digits) throw new ApiError(400, 'Enter a valid CNIC (13 digits) or passport number');
+  return {
+    digits,
+    hash: hashCnic(digits),
+    encrypted: encryptString(digits),
+    last4: digits.slice(-4),
+  };
 }
 
 function prefixRange(prefix) {
@@ -85,13 +112,47 @@ export async function nextPatientCode(departmentCode, session) {
   return `${prefix}-${String(counter.sequence).padStart(6, '0')}`;
 }
 
+async function nextFamilyPatientCodes(parentCodes, session) {
+  const roots = [...new Set((parentCodes || []).map(householdRootCode).filter(Boolean))];
+  const codes = new Map();
+  if (!roots.length) return codes;
+  const members = await withSession(
+    Patient.find({
+      $or: roots.flatMap((root) => ([
+        { patientCode: root },
+        { patientCode: { $gte: `${root}.`, $lt: `${root}.~` } },
+        { householdRootCode: root },
+      ])),
+    }).select('patientCode householdRootCode').lean(),
+    session,
+  );
+  const maxByRoot = new Map(roots.map((root) => [root, 0]));
+  for (const member of members) {
+    const root = householdRootCode(member.householdRootCode || member.patientCode);
+    const match = String(member.patientCode || '').match(/\.(\d+)$/);
+    if (root && match) maxByRoot.set(root, Math.max(maxByRoot.get(root) || 0, Number(match[1])));
+  }
+  for (const parentCode of parentCodes) {
+    const root = householdRootCode(parentCode);
+    if (root) codes.set(parentCode, `${root}.${(maxByRoot.get(root) || 0) + 1}`);
+  }
+  return codes;
+}
+
+export async function nextFamilyPatientCode(parentCode, session) {
+  const root = householdRootCode(parentCode);
+  if (!root) throw new ApiError(400, 'Household patient ID is missing');
+  const codes = await nextFamilyPatientCodes([parentCode], session);
+  return codes.get(parentCode);
+}
+
 function hint(patient) {
   return {
     id: patient._id,
     patientCode: patient.patientCode,
     fullName: patient.fullName,
     departmentCode: patient.departmentCode,
-    cnicMasked: maskCnicLast4(patient.cnicLast4),
+    cnicMasked: patient.cnicLast4 ? maskCnicLast4(patient.cnicLast4) : '',
     phoneMasked: maskPhone(patient.normalizedPhone),
     gender: patient.gender,
     dateOfBirth: patient.dateOfBirth,
@@ -102,7 +163,7 @@ function fullRecord(patient) {
   return {
     ...hint(patient),
     contactNumber: patient.contactNumber,
-    cnic: formatCnic(decryptString(patient.cnicEncrypted)),
+    cnic: readCnic(patient),
     nationality: patient.nationality,
     occupation: patient.occupation,
     occupationOther: patient.occupationOther || '',
@@ -112,32 +173,49 @@ function fullRecord(patient) {
 }
 
 async function analyzeIdentity({ departmentId, normalizedPhone, cnicHash, normalizedName, session }) {
-  const cnicMatches = await withSession(Patient.find({ department: departmentId, cnicHash, isDeleted: false }), session);
-  const phoneConflicts = normalizedPhone
-    ? await withSession(Patient.find({
-      department: departmentId,
-      normalizedPhone,
-      cnicHash: { $ne: cnicHash },
-      isDeleted: false,
-    }), session)
-    : [];
-  // Same CNIC = same patient. Prefer a name match when available; never block on name differences.
-  const exactMatch = cnicMatches.find((patient) => patient.normalizedName === normalizedName)
+  const [cnicMatches, phoneMatches, otherByCnic, otherByPhone] = await Promise.all([
+    cnicHash
+      ? withSession(Patient.find({ department: departmentId, cnicHash, isDeleted: false }).lean(), session)
+      : [],
+    normalizedPhone
+      ? withSession(Patient.find({
+        department: departmentId,
+        normalizedPhone,
+        isDeleted: false,
+      }).lean(), session)
+      : [],
+    cnicHash
+      ? withSession(Patient.findOne({
+        department: { $ne: departmentId },
+        cnicHash,
+        isDeleted: false,
+      }).lean(), session)
+      : null,
+    normalizedPhone && normalizedName
+      ? withSession(Patient.findOne({
+        department: { $ne: departmentId },
+        normalizedPhone,
+        normalizedName,
+        isDeleted: false,
+      }).lean(), session)
+      : null,
+  ]);
+  const cnicMatch = cnicMatches.find((patient) => patient.normalizedName === normalizedName)
     || cnicMatches[0]
     || null;
+  const phoneNameMatch = phoneMatches.find((patient) => patient.normalizedName === normalizedName) || null;
+  // CNIC identifies a returning patient when it is filled. Otherwise phone + name does.
+  const exactMatch = cnicMatch || phoneNameMatch || null;
+  const phoneConflicts = phoneMatches.filter((patient) => !exactMatch || String(patient._id) !== String(exactMatch._id));
   const cnicNameConflict = null;
-  const other = await withSession(Patient.findOne({
-    department: { $ne: departmentId },
-    cnicHash,
-    isDeleted: false,
-  }), session);
+  const other = otherByCnic || otherByPhone || null;
   return {
     exactMatch,
     cnicNameConflict,
     phoneConflicts,
+    phoneMatches,
     crossDepartmentCandidate: other ? {
       patient: other,
-      // Same CNIC across Skin/Surgery is enough to treat as one person (name may differ).
       canAutoLink: true,
     } : null,
   };
@@ -155,7 +233,10 @@ function publicAnalysis(analysis, normalizedPhone) {
     status,
     exactMatch: exact ? fullRecord(exact) : null,
     cnicConflict: analysis.cnicNameConflict ? hint(analysis.cnicNameConflict) : null,
-    phoneConflicts: analysis.phoneConflicts.map(hint),
+    phoneConflicts: analysis.phoneConflicts.map((patient) => ({
+      ...hint(patient),
+      householdRootCode: householdRootCode(patient.patientCode),
+    })),
     crossDepartmentCandidate: analysis.crossDepartmentCandidate ? {
       ...fullRecord(analysis.crossDepartmentCandidate.patient),
       canAutoLink: analysis.crossDepartmentCandidate.canAutoLink,
@@ -180,19 +261,29 @@ export async function identifyPatient(input, actor) {
   if (![ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.RECEPTIONIST, 'PUBLIC_QR'].includes(actor?.role)) {
     throw new ApiError(403, 'You do not have permission to identify patients');
   }
-  const department = await Department.findOne({ code: normalizeDepartmentCode(input.departmentCode), isActive: true });
+  const departmentCode = normalizeDepartmentCode(input.departmentCode);
+  const department = await cacheWrap(catalogCacheKey('department-code', { code: departmentCode }), 30 * 60_000, () => (
+    Department.findOne({ code: departmentCode, isActive: true }).lean()
+  ));
   if (!department) throw new ApiError(400, 'Department not found');
   const normalizedPhone = normalizePhone(input.contactNumber);
-  const cnicDigits = normalizeCnic(input.cnic);
+  const cnic = resolveCnic(input.cnic);
   if (!isValidPhone(normalizedPhone)) throw new ApiError(400, 'Enter a phone number with 7 to 15 digits');
-  if (!cnicDigits) throw new ApiError(400, 'Enter a valid CNIC (13 digits) or passport number');
   const analysis = await analyzeIdentity({
     departmentId: department._id,
     normalizedPhone,
-    cnicHash: hashCnic(cnicDigits),
+    cnicHash: cnic.hash,
     normalizedName: normalizeName(input.fullName),
   });
-  return publicAnalysis(analysis, normalizedPhone);
+  const result = publicAnalysis(analysis, normalizedPhone);
+  if (result.phoneConflicts.length) {
+    const familyCodes = await nextFamilyPatientCodes(result.phoneConflicts.map((item) => item.patientCode));
+    result.phoneConflicts = result.phoneConflicts.map((item) => ({
+      ...item,
+      nextFamilyCode: familyCodes.get(item.patientCode),
+    }));
+  }
+  return result;
 }
 
 async function applyVisitProfile(patient, payload, normalizedPhone, actor, session, req) {
@@ -226,6 +317,22 @@ async function applyVisitProfile(patient, payload, normalizedPhone, actor, sessi
   patient.occupationOther = payload.patient.occupationOther || '';
   patient.city = payload.patient.city;
   patient.address = payload.patient.address.trim();
+  const incomingCnic = resolveCnic(payload.patient.cnic);
+  if (incomingCnic.hash && incomingCnic.hash !== patient.cnicHash) {
+    if (patient.cnicHash) {
+      throw new ApiError(409, 'This CNIC does not match the existing patient record.');
+    }
+    const clash = await withSession(Patient.findOne({
+      department: patient.department,
+      cnicHash: incomingCnic.hash,
+      isDeleted: false,
+      _id: { $ne: patient._id },
+    }), session);
+    if (clash) throw new ApiError(409, `This CNIC is already used by ${clash.patientCode}`);
+    patient.cnicEncrypted = incomingCnic.encrypted;
+    patient.cnicHash = incomingCnic.hash;
+    patient.cnicLast4 = incomingCnic.last4;
+  }
   await patient.save(mongoOpts(session));
   await Submission.updateMany(
     { patient: patient._id },
@@ -248,25 +355,28 @@ async function applyVisitProfile(patient, payload, normalizedPhone, actor, sessi
 
 export async function preparePatientForSubmission(payload, department, actor, session, req) {
   const normalizedPhone = normalizePhone(payload.patient.contactNumber);
-  const cnicDigits = normalizeCnic(payload.patient.cnic);
+  const cnic = resolveCnic(payload.patient.cnic);
   if (!isValidPhone(normalizedPhone)) throw new ApiError(400, 'Enter a phone number with 7 to 15 digits');
-  if (!cnicDigits) throw new ApiError(400, 'Enter a valid CNIC (13 digits) or passport number');
   assertDemographics(payload.patient);
   const normalized = normalizeName(payload.patient.fullName);
   if (!normalized) throw new ApiError(400, 'Patient name is required');
-  const cnicHash = hashCnic(cnicDigits);
   const analysis = await analyzeIdentity({
     departmentId: department._id,
     normalizedPhone,
-    cnicHash,
+    cnicHash: cnic.hash,
     normalizedName: normalized,
     session,
   });
 
   if (payload.mode === 'attach') {
-    const target = analysis.exactMatch || analysis.cnicNameConflict;
+    let target = analysis.exactMatch || analysis.cnicNameConflict;
+    if (payload.existingPatientId) {
+      const selected = (analysis.phoneMatches || []).find((item) => String(item._id) === String(payload.existingPatientId))
+        || (analysis.exactMatch && String(analysis.exactMatch._id) === String(payload.existingPatientId) ? analysis.exactMatch : null);
+      if (selected) target = selected;
+    }
     if (!target || (payload.existingPatientId && String(target._id) !== String(payload.existingPatientId))) {
-      throw new ApiError(409, 'No verified patient matched this CNIC. A shared phone number cannot attach a procedure to another person.', {
+      throw new ApiError(409, 'No verified patient matched this phone number or CNIC.', {
         code: 'IDENTITY_MISMATCH',
         ...publicAnalysis(analysis, normalizedPhone),
       });
@@ -275,24 +385,56 @@ export async function preparePatientForSubmission(payload, department, actor, se
     return { patient, created: false, analysis };
   }
 
-  // Returning patient in the same department (same CNIC): attach a new visit automatically.
-  // Name differences do not block submission — CNIC identifies the person.
-  if (analysis.exactMatch) {
-    const patient = await applyVisitProfile(analysis.exactMatch, payload, normalizedPhone, actor, session, req);
-    return { patient, created: false, analysis };
-  }
-
-  if (analysis.phoneConflicts.length && !payload.acknowledgePhoneConflict) {
-    throw new ApiError(409, 'This phone number matches existing patients. A phone number can be shared by family members, so identity must be verified before a new patient is registered.', {
-      code: 'PHONE_CONFLICT',
+  // Same CNIC, or same phone and name, already belongs to a patient in this department.
+  if (analysis.exactMatch && !payload.acknowledgeExistingMatch && !payload.householdPatientId) {
+    throw new ApiError(409, 'This patient already exists. Choose the existing record or register as a new patient.', {
+      code: 'EXISTING_PATIENT',
       ...publicAnalysis(analysis, normalizedPhone),
     });
+  }
+
+  if (analysis.exactMatch && payload.acknowledgeExistingMatch && cnic.hash && analysis.exactMatch.cnicHash === cnic.hash) {
+    throw new ApiError(409, `This CNIC already belongs to ${analysis.exactMatch.patientCode}. Add to that patient or use a different CNIC.`, {
+      code: 'EXISTING_PATIENT',
+      ...publicAnalysis(analysis, normalizedPhone),
+    });
+  }
+
+  if (analysis.phoneConflicts.length && !payload.acknowledgePhoneConflict && !payload.householdPatientId) {
+    const conflict = publicAnalysis(analysis, normalizedPhone);
+    const familyCodes = await nextFamilyPatientCodes(conflict.phoneConflicts.map((item) => item.patientCode), session);
+    conflict.phoneConflicts = conflict.phoneConflicts.map((item) => ({
+      ...item,
+      nextFamilyCode: familyCodes.get(item.patientCode),
+    }));
+    throw new ApiError(409, 'This phone number is already registered. Choose the existing record, add a family member, or register separately.', {
+      code: 'PHONE_CONFLICT',
+      ...conflict,
+    });
+  }
+
+  let householdRoot = '';
+  if (payload.householdPatientId) {
+    const household = await withSession(Patient.findOne({
+      _id: payload.householdPatientId,
+      department: department._id,
+      isDeleted: false,
+    }), session);
+    if (!household || household.normalizedPhone !== normalizedPhone) {
+      throw new ApiError(409, 'The selected household record does not match this phone number.', {
+        code: 'PHONE_CONFLICT',
+        ...publicAnalysis(analysis, normalizedPhone),
+      });
+    }
+    householdRoot = household.householdRootCode || householdRootCode(household.patientCode);
   }
 
   let patient;
   let patientCode = '';
   for (let attempt = 0; attempt < 25; attempt += 1) {
-    patientCode = await nextPatientCode(department.code, session);
+    patientCode = householdRoot
+      ? await nextFamilyPatientCode(householdRoot, session)
+      : await nextPatientCode(department.code, session);
     try {
       const created = await Patient.create([{
         patientCode,
@@ -302,9 +444,10 @@ export async function preparePatientForSubmission(payload, department, actor, se
         normalizedName: normalized,
         contactNumber: payload.patient.contactNumber.trim(),
         normalizedPhone,
-        cnicEncrypted: encryptString(cnicDigits),
-        cnicHash,
-        cnicLast4: cnicDigits.slice(-4),
+        cnicEncrypted: cnic.encrypted,
+        cnicHash: cnic.hash,
+        cnicLast4: cnic.last4,
+        householdRootCode: householdRoot || patientCode,
         dateOfBirth: payload.patient.dateOfBirth || '',
         gender: payload.patient.gender || '',
         nationality: payload.patient.nationality || '',
@@ -358,11 +501,11 @@ async function writeLink(skin, surgery, actor, session, req, method, reason) {
     identity.surgeryPatient = surgery._id;
     identity.fullName = skin.fullName;
     identity.normalizedName = skin.normalizedName;
-    identity.cnicHash = skin.cnicHash;
+    identity.cnicHash = skin.cnicHash || `phone:${skin.normalizedPhone}:${skin.normalizedName}`;
     await identity.save(mongoOpts(session));
   } else {
     const created = await PatientIdentity.create([{
-      cnicHash: skin.cnicHash,
+      cnicHash: skin.cnicHash || `phone:${skin.normalizedPhone}:${skin.normalizedName}`,
       fullName: skin.fullName,
       normalizedName: skin.normalizedName,
       normalizedPhone: maskPhone(skin.normalizedPhone),
@@ -396,13 +539,21 @@ async function writeLink(skin, surgery, actor, session, req, method, reason) {
 }
 
 export async function maybeLinkFromRegistration(patient, analysis, payload, actor, session, req) {
-  // Same CNIC across Skin/Surgery is always the same person — link even if the name differs.
   const other = analysis.crossDepartmentCandidate?.patient;
   if (!other) return null;
   if (patient.identity && other.identity && String(patient.identity) === String(other.identity)) return null;
   const skin = patient.departmentCode === 'SKIN' ? patient : other;
   const surgery = patient.departmentCode === 'DENTAL' ? patient : other;
-  return writeLink(skin, surgery, actor, session, req, 'CNIC_MATCH', 'Same CNIC across departments during registration');
+  const sameCnic = Boolean(skin.cnicHash && skin.cnicHash === surgery.cnicHash);
+  return writeLink(
+    skin,
+    surgery,
+    actor,
+    session,
+    req,
+    sameCnic ? 'CNIC_MATCH' : 'PHONE_NAME_MATCH',
+    sameCnic ? 'Same CNIC across departments during registration' : 'Same phone and name across departments during registration',
+  );
 }
 
 export async function linkPatients(input, actor, req) {
@@ -413,7 +564,7 @@ export async function linkPatients(input, actor, req) {
     const skin = await withSession(Patient.findOne({ _id: input.skinPatientId, isDeleted: false }), session);
     const surgery = await withSession(Patient.findOne({ _id: input.surgeryPatientId, isDeleted: false }), session);
     if (!skin || !surgery) throw new ApiError(404, 'Patient not found');
-    const cnicMatches = skin.cnicHash === surgery.cnicHash;
+    const cnicMatches = Boolean(skin.cnicHash) && skin.cnicHash === surgery.cnicHash;
     const nameMatches = skin.normalizedName === surgery.normalizedName;
     if (!cnicMatches && actor.role !== ROLES.ADMIN) {
       throw new ApiError(403, 'Only an administrator can link records when the CNIC differs');
@@ -448,7 +599,7 @@ export async function mergePatients(input, actor, req) {
     if (String(primary.department) !== String(duplicate.department)) {
       throw new ApiError(400, 'Only patients in the same department can be merged. Cross-department records are linked, not merged.');
     }
-    if (primary.cnicHash !== duplicate.cnicHash && !input.confirmDifferentCnic) {
+    if ((!primary.cnicHash || primary.cnicHash !== duplicate.cnicHash) && !input.confirmDifferentCnic) {
       throw new ApiError(409, 'CNIC does not match. Confirm this verified merge explicitly.');
     }
     await Submission.updateMany(
@@ -502,7 +653,8 @@ function appointmentOf(patient) {
 
 async function samePersonRecords(patients) {
   if (!patients.length) return [];
-  const hashes = [...new Set(patients.map((patient) => patient.cnicHash))];
+  const hashes = [...new Set(patients.map((patient) => patient.cnicHash).filter(Boolean))];
+  if (!hashes.length) return [];
   return Patient.find({
     isDeleted: false,
     cnicHash: { $in: hashes },
@@ -510,8 +662,8 @@ async function samePersonRecords(patients) {
 }
 
 function matchesSamePerson(left, right) {
-  // Same CNIC means the same person across departments, even when the name differs.
-  return left.cnicHash === right.cnicHash
+  return Boolean(left.cnicHash)
+    && left.cnicHash === right.cnicHash
     && String(left._id) !== String(right._id);
 }
 
@@ -543,16 +695,16 @@ export async function listPatients(query, actor) {
       isDeleted: false,
       $or: [{ doctor: actor._id }, { doctors: actor._id }],
     }).distinct('patient');
-    const patients = await Patient.find({ _id: { $in: ownIds } }).select('identity');
+    const patients = await Patient.find({ _id: { $in: ownIds } }).select('identity').lean();
     const identityIds = patients.map((patient) => patient.identity).filter(Boolean);
-    const identities = await PatientIdentity.find({ _id: { $in: identityIds }, isActive: true });
+    const identities = await PatientIdentity.find({ _id: { $in: identityIds }, isActive: true }).lean();
     const linked = identities.flatMap((identity) => [identity.skinPatient, identity.surgeryPatient]).filter(Boolean);
     filter._id = { $in: [...ownIds, ...linked] };
   } else if (![ROLES.ADMIN, ROLES.CLINIC_MANAGER].includes(actor.role)) {
     throw new ApiError(403, 'You do not have permission to view patients');
   }
   const [items, total] = await Promise.all([
-    Patient.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
+    Patient.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
     Patient.countDocuments(filter),
   ]);
   const staff = [ROLES.ADMIN, ROLES.CLINIC_MANAGER].includes(actor.role);
@@ -569,47 +721,49 @@ export async function listPatients(query, actor) {
 }
 
 export async function getPatient(id, actor) {
-  const patient = await Patient.findById(id);
+  const patient = await Patient.findById(id).lean();
   await assertCanAccessPatient(actor, patient);
-  let linked = null;
-  if (patient.identity) {
-    const identity = await PatientIdentity.findById(patient.identity);
-    if (identity?.isActive) {
-      const otherId = patient.departmentCode === 'SKIN' ? identity.surgeryPatient : identity.skinPatient;
-      if (otherId && String(otherId) !== String(patient._id)) {
-        const other = await Patient.findById(otherId);
-        linked = other ? { patientCode: other.patientCode, departmentCode: other.departmentCode, fullName: other.fullName, id: other._id, sameCnic: true } : null;
-      }
-    }
-  }
-  if (!linked && patient.cnicHash) {
-    const otherCode = patient.departmentCode === 'SKIN' ? 'DENTAL' : 'SKIN';
-    const candidates = await Patient.find({
-      isDeleted: false,
-      cnicHash: patient.cnicHash,
-      departmentCode: otherCode,
-    }).limit(10);
-    const other = candidates[0];
-    if (other) {
-      linked = {
-        patientCode: other.patientCode,
-        departmentCode: other.departmentCode,
-        fullName: other.fullName,
-        id: other._id,
-        sameCnic: true,
-      };
-    }
-  }
-  await markRecordOpened(actor._id, 'PATIENT', patient._id);
+  const opened = markRecordOpened(actor._id, 'PATIENT', patient._id);
+  const otherCode = patient.departmentCode === 'SKIN' ? 'DENTAL' : 'SKIN';
   const staff = [ROLES.ADMIN, ROLES.CLINIC_MANAGER].includes(actor.role);
-  const related = staff ? await samePersonRecords([patient]) : [];
+  const [identity, cnicOther, related] = await Promise.all([
+    patient.identity ? PatientIdentity.findById(patient.identity).lean() : null,
+    patient.cnicHash
+      ? Patient.findOne({
+        isDeleted: false,
+        cnicHash: patient.cnicHash,
+        departmentCode: otherCode,
+      }).lean()
+      : null,
+    staff ? samePersonRecords([patient]) : [],
+  ]);
+  let linked = null;
+  if (identity?.isActive) {
+    const otherId = patient.departmentCode === 'SKIN' ? identity.surgeryPatient : identity.skinPatient;
+    if (otherId && String(otherId) !== String(patient._id)) {
+      const other = String(cnicOther?._id) === String(otherId)
+        ? cnicOther
+        : await Patient.findById(otherId).lean();
+      linked = other ? { patientCode: other.patientCode, departmentCode: other.departmentCode, fullName: other.fullName, id: other._id, sameCnic: true } : null;
+    }
+  }
+  if (!linked && cnicOther) {
+    linked = {
+      patientCode: cnicOther.patientCode,
+      departmentCode: cnicOther.departmentCode,
+      fullName: cnicOther.fullName,
+      id: cnicOther._id,
+      sameCnic: true,
+    };
+  }
+  await opened;
   let appointments = [appointmentOf(patient)];
   if (staff) {
     const byId = new Map([[String(patient._id), appointmentOf(patient)]]);
     for (const item of related) {
       if (String(item._id) === String(patient._id)) continue;
       if (item.departmentCode === patient.departmentCode) continue;
-      if (item.cnicHash !== patient.cnicHash) continue;
+      if (!patient.cnicHash || item.cnicHash !== patient.cnicHash) continue;
       byId.set(String(item._id), appointmentOf(item));
     }
     appointments = [...byId.values()].sort((left, right) => left.departmentCode.localeCompare(right.departmentCode));
@@ -623,13 +777,11 @@ export async function correctPatient(id, input, actor, req) {
   const patient = await Patient.findOne({ _id: id, isDeleted: false });
   if (!patient) throw new ApiError(404, 'Patient not found');
   assertDemographics(input);
-  const cnicDigits = normalizeCnic(input.cnic);
+  const cnic = resolveCnic(input.cnic);
   const normalizedPhone = normalizePhone(input.contactNumber);
-  if (!cnicDigits) throw new ApiError(400, 'Enter a valid CNIC (13 digits) or passport number');
   if (!isValidPhone(normalizedPhone)) throw new ApiError(400, 'Enter a phone number with 7 to 15 digits');
-  const nextHash = hashCnic(cnicDigits);
-  if (nextHash !== patient.cnicHash) {
-    const clash = await Patient.findOne({ department: patient.department, cnicHash: nextHash, isDeleted: false, _id: { $ne: patient._id } });
+  if (cnic.hash && cnic.hash !== patient.cnicHash) {
+    const clash = await Patient.findOne({ department: patient.department, cnicHash: cnic.hash, isDeleted: false, _id: { $ne: patient._id } });
     if (clash) throw new ApiError(409, `This CNIC is already used by ${clash.patientCode}`);
   }
   const previous = { fullName: patient.fullName, patientCode: patient.patientCode };
@@ -637,9 +789,9 @@ export async function correctPatient(id, input, actor, req) {
   patient.normalizedName = normalizeName(input.fullName);
   patient.contactNumber = input.contactNumber.trim();
   patient.normalizedPhone = normalizedPhone;
-  patient.cnicEncrypted = encryptString(cnicDigits);
-  patient.cnicHash = nextHash;
-  patient.cnicLast4 = cnicDigits.slice(-4);
+  patient.cnicEncrypted = cnic.encrypted;
+  patient.cnicHash = cnic.hash;
+  patient.cnicLast4 = cnic.last4;
   patient.dateOfBirth = input.dateOfBirth;
   patient.gender = input.gender;
   patient.nationality = input.nationality;

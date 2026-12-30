@@ -11,9 +11,10 @@ const patientSchema = new mongoose.Schema(
     normalizedName: { type: String, required: true },
     contactNumber: { type: String, required: true },
     normalizedPhone: { type: String, required: true },
-    cnicEncrypted: { type: String, required: true },
-    cnicHash: { type: String, required: true },
-    cnicLast4: { type: String, required: true },
+    cnicEncrypted: { type: String, default: '' },
+    cnicHash: { type: String, default: '' },
+    cnicLast4: { type: String, default: '' },
+    householdRootCode: { type: String, default: '' },
     dateOfBirth: { type: String, default: '' },
     gender: { type: String, enum: [...GENDERS, ''], default: '' },
     nationality: { type: String, default: '' },
@@ -31,8 +32,9 @@ const patientSchema = new mongoose.Schema(
 
 patientSchema.index(
   { department: 1, cnicHash: 1 },
-  { unique: true, partialFilterExpression: { isDeleted: false } },
+  { unique: true, partialFilterExpression: { isDeleted: false, cnicHash: { $type: 'string', $gt: '' } } },
 );
+patientSchema.index({ householdRootCode: 1, department: 1 });
 patientSchema.index({ department: 1, normalizedPhone: 1, isDeleted: 1 });
 patientSchema.index({ identity: 1 });
 patientSchema.index({ fullName: 1 });

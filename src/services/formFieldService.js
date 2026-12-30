@@ -21,6 +21,10 @@ export async function ensureFormFields() {
     { $set: { required: false } },
   );
   await FormField.updateMany(
+    { key: 'cnic', isSystem: true },
+    { $set: { required: false, label: 'CNIC / Passport (optional)' } },
+  );
+  await FormField.updateMany(
     { key: 'heightCm', isSystem: true },
     { $set: { label: 'Height', unit: '', placeholder: 'Select height' } },
   );
@@ -72,7 +76,7 @@ export async function ensureFormFields() {
 }
 
 export async function listFormFields(query = {}) {
-  return cacheWrap(catalogCacheKey('form-fields', query), 5 * 60_000, async () => {
+  return cacheWrap(catalogCacheKey('form-fields', query), 30 * 60_000, async () => {
     const filter = {};
     if (query.departmentCode) filter.departmentCode = query.departmentCode;
     if (query.active === 'true') filter.isActive = true;

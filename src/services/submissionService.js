@@ -18,6 +18,7 @@ import { mongoOpts, withSession, withTransaction } from '../utils/transaction.js
 import { parsePaging, pageMeta, parseSort } from '../utils/http.js';
 import { presentPatient, presentSubmission } from '../utils/presenters.js';
 import { getCurrentPolicy } from './catalogService.js';
+import { cacheWrap, catalogCacheKey } from '../utils/ttlCache.js';
 import { maybeLinkFromRegistration, preparePatientForSubmission } from './patientService.js';
 import { buildSubmissionFilter } from './submissionQuery.js';
 import { assignedDoctorIds, assignedToDoctorFilter, assertCanAccessPatient, doctorIsAssigned, getSubmissionForActor } from './accessService.js';
@@ -38,15 +39,17 @@ function escapeRegex(value) {
 async function optionLabel(type, value) {
   const text = String(value || '').trim();
   if (!text) return { value: '', label: '' };
-  const record = await MasterData.findOne({ type, value: text, isActive: true });
-  if (record) return { value: record.value, label: record.label, allowOther: record.allowOther };
-  const byLabel = await MasterData.findOne({
-    type,
-    isActive: true,
-    label: new RegExp(`^${escapeRegex(text)}$`, 'i'),
+  return cacheWrap(catalogCacheKey('choice', { type, value: text }), 30 * 60_000, async () => {
+    const record = await MasterData.findOne({ type, value: text, isActive: true }).lean();
+    if (record) return { value: record.value, label: record.label, allowOther: record.allowOther };
+    const byLabel = await MasterData.findOne({
+      type,
+      isActive: true,
+      label: new RegExp(`^${escapeRegex(text)}$`, 'i'),
+    }).lean();
+    if (byLabel) return { value: byLabel.value, label: byLabel.label, allowOther: byLabel.allowOther };
+    return { value: text.slice(0, 80), label: text.slice(0, 80), allowOther: false };
   });
-  if (byLabel) return { value: byLabel.value, label: byLabel.label, allowOther: byLabel.allowOther };
-  return { value: text.slice(0, 80), label: text.slice(0, 80), allowOther: false };
 }
 
 async function assertChoice(type, value, label) {
@@ -143,31 +146,33 @@ export async function createSubmission(payload, actor, req) {
     const departmentCode = normalizeDepartmentCode(payload.departmentCode);
     const department = await withSession(Department.findOne({ code: departmentCode, isActive: true }), session);
     if (!department) throw new ApiError(400, 'Department not found');
-    const procedures = await resolveProcedures(department._id, selectedProcedureIds(payload.visit), session);
-    const procedure = procedures[0] || null;
-    const doctors = actor.role === 'PUBLIC_QR'
-      ? []
-      : await resolveDoctors(department._id, selectedDoctorIds(payload.visit), session);
-    const doctor = doctors[0] || null;
     const formDate = payload.visit.formDate || clinicToday();
     if (!isIsoDate(formDate) || formDate > clinicToday()) {
       throw new ApiError(400, 'Form date cannot be in the future');
     }
-    const referral = payload.visit.referredBy
-      ? await assertChoice('REFERRAL_SOURCE', payload.visit.referredBy, 'Referral source')
-      : { value: '', label: '', allowOther: false };
+    const [procedures, doctors, referral, occupation, policy] = await Promise.all([
+      resolveProcedures(department._id, selectedProcedureIds(payload.visit), session),
+      actor.role === 'PUBLIC_QR'
+        ? []
+        : resolveDoctors(department._id, selectedDoctorIds(payload.visit), session),
+      payload.visit.referredBy
+        ? assertChoice('REFERRAL_SOURCE', payload.visit.referredBy, 'Referral source')
+        : { value: '', label: '', allowOther: false },
+      payload.patient.occupation
+        ? assertChoice('OCCUPATION', payload.patient.occupation, 'Occupation')
+        : { value: '', label: '', allowOther: false },
+      getCurrentPolicy(department.code),
+      payload.patient.nationality ? assertChoice('NATIONALITY', payload.patient.nationality, 'Nationality') : null,
+      payload.patient.city ? assertChoice('CITY', payload.patient.city, 'City') : null,
+    ]);
+    const procedure = procedures[0] || null;
+    const doctor = doctors[0] || null;
     if (referral.allowOther && !payload.visit.referredByOther?.trim()) {
       throw new ApiError(400, 'Specify the other referral source');
     }
-    const occupation = payload.patient.occupation
-      ? await assertChoice('OCCUPATION', payload.patient.occupation, 'Occupation')
-      : { value: '', label: '', allowOther: false };
     if (occupation.allowOther && !payload.patient.occupationOther?.trim()) {
       throw new ApiError(400, 'Specify the other occupation');
     }
-    if (payload.patient.nationality) await assertChoice('NATIONALITY', payload.patient.nationality, 'Nationality');
-    if (payload.patient.city) await assertChoice('CITY', payload.patient.city, 'City');
-    const policy = await getCurrentPolicy(department.code);
     if (String(policy.versionId) !== String(payload.policyVersionId)) {
       throw new ApiError(409, 'The clinic policy has changed. Review and acknowledge the latest version.', {
         code: 'POLICY_CHANGED',
@@ -335,11 +340,12 @@ function capabilitiesFor(actor, submission) {
   };
 }
 
-async function linkedVisitFor(patient) {
-  const other = await findOtherDepartmentByCnic(patient);
+async function linkedVisitFor(patient, knownOther) {
+  const other = knownOther === undefined ? await findOtherDepartmentByCnic(patient) : knownOther;
   if (!other) return null;
   const otherSubmission = await Submission.findOne({ patient: other._id, isDeleted: false })
-    .sort({ formDate: -1, createdAt: -1 });
+    .sort({ formDate: -1, createdAt: -1 })
+    .lean();
   if (!otherSubmission) {
     return {
       patientId: other._id,
@@ -386,50 +392,60 @@ function presentSurgeryDetails(detail) {
 }
 
 async function findOtherDepartmentByCnic(patient) {
+  if (!patient) return null;
   const otherCode = patient.departmentCode === 'SKIN' ? 'DENTAL' : 'SKIN';
-  if (patient.identity) {
-    const identity = await PatientIdentity.findById(patient.identity);
-    if (identity?.isActive !== false) {
-      const otherId = patient.departmentCode === 'SKIN' ? identity?.surgeryPatient : identity?.skinPatient;
-      if (otherId && String(otherId) !== String(patient._id)) {
-        const linked = await Patient.findOne({ _id: otherId, isDeleted: false });
-        if (linked) return linked;
-      }
+  const [identity, byCnic] = await Promise.all([
+    patient.identity ? PatientIdentity.findById(patient.identity).lean() : null,
+    patient.cnicHash
+      ? Patient.findOne({
+        isDeleted: false,
+        cnicHash: patient.cnicHash,
+        departmentCode: otherCode,
+      }).lean()
+      : null,
+  ]);
+  if (identity?.isActive !== false) {
+    const otherId = patient.departmentCode === 'SKIN' ? identity?.surgeryPatient : identity?.skinPatient;
+    if (otherId && String(otherId) !== String(patient._id)) {
+      if (byCnic && String(byCnic._id) === String(otherId)) return byCnic;
+      const linked = await Patient.findOne({ _id: otherId, isDeleted: false }).lean();
+      if (linked) return linked;
     }
   }
-  if (!patient.cnicHash) return null;
   // Same CNIC in the other department is the same patient, even if the name differs.
-  return Patient.findOne({
-    isDeleted: false,
-    cnicHash: patient.cnicHash,
-    departmentCode: otherCode,
-  });
+  return byCnic;
 }
 
-async function historyFor(patient, anchor, actor) {
-  const groups = [];
-  const same = await Submission.find({ patient: patient._id, isDeleted: false }).sort({ formDate: -1, createdAt: -1 }).limit(100);
-  groups.push({
+async function historyFor(patient, anchor, actor, other = undefined) {
+  const canSeeLinked = [ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.DOCTOR].includes(actor.role);
+  const linked = !canSeeLinked ? null : (other === undefined ? await findOtherDepartmentByCnic(patient) : other);
+  const [same, linkedSubmissions] = await Promise.all([
+    Submission.find({ patient: patient._id, isDeleted: false }).sort({ formDate: -1, createdAt: -1 }).limit(100).lean(),
+    linked
+      ? Submission.find({ patient: linked._id, isDeleted: false }).sort({ formDate: -1, createdAt: -1 }).limit(100).lean()
+      : [],
+  ]);
+  const [sameHistory, linkedHistory] = await Promise.all([
+    decorateHistory(same, actor, anchor),
+    linked ? decorateHistory(linkedSubmissions, actor, anchor) : [],
+  ]);
+  const groups = [{
     departmentCode: patient.departmentCode,
     patientCode: patient.patientCode,
     patientName: patient.fullName,
     linked: false,
-    submissions: await decorateHistory(same, actor, anchor),
-  });
-  if (![ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.DOCTOR].includes(actor.role)) return groups;
-
-  // Same CNIC with Skin + Surgery treatments: show both department IDs in medical history.
-  const other = await findOtherDepartmentByCnic(patient);
-  if (other) {
+    submissions: sameHistory,
+  }];
+  if (!canSeeLinked) return groups;
+  if (linked) {
     groups[0].sameCnic = true;
-    const submissions = await Submission.find({ patient: other._id, isDeleted: false }).sort({ formDate: -1, createdAt: -1 }).limit(100);
     groups.push({
-      departmentCode: other.departmentCode,
-      patientCode: other.patientCode,
-      patientName: other.fullName,
+      departmentCode: linked.departmentCode,
+      patientCode: linked.patientCode,
+      patientName: linked.fullName,
       linked: true,
       sameCnic: true,
-      submissions: await decorateHistory(submissions, actor, anchor),
+      submissions: linkedHistory,
     });
   }
   return groups;
@@ -437,37 +453,58 @@ async function historyFor(patient, anchor, actor) {
 
 async function decorateHistory(submissions, actor, anchor) {
   const ids = submissions.map((item) => item._id);
-  const [skins, surgeries] = await Promise.all([
+  const includeClinical = actor.role !== ROLES.CLINIC_MANAGER;
+  const [skins, surgeries, prescriptions, remarks] = await Promise.all([
     SkinSubmissionDetail.find({ submission: { $in: ids } }).lean(),
     SurgerySubmissionDetail.find({ submission: { $in: ids } }).lean(),
+    includeClinical ? loadPrescriptions(ids, actor, anchor) : [],
+    includeClinical ? loadRemarks(ids, actor, anchor) : [],
   ]);
   const skinById = new Map(skins.map((item) => [String(item.submission), item]));
   const surgeryById = new Map(surgeries.map((item) => [String(item.submission), item]));
-  const detailed = submissions.map((item) => ({
-    ...presentSubmission(item),
-    skinDetails: skinById.get(String(item._id)) || null,
-    surgeryDetails: presentSurgeryDetails(surgeryById.get(String(item._id)) || null),
-  }));
-  if (actor.role === ROLES.CLINIC_MANAGER) return detailed;
-  const prescriptions = await loadPrescriptions(ids, actor, anchor);
-  const remarks = await loadRemarks(ids, actor, anchor);
-  return detailed.map((item) => ({
-    ...item,
-    prescriptions: prescriptions.filter((entry) => String(entry.submissionId) === String(item.id)).map((entry) => ({ ...entry, canEdit: false })),
-    remarks: remarks.filter((entry) => String(entry.submissionId) === String(item.id)).map((entry) => ({ ...entry, canEdit: false })),
-  }));
+  return submissions.map((item) => {
+    const presented = {
+      ...presentSubmission(item),
+      skinDetails: skinById.get(String(item._id)) || null,
+      surgeryDetails: presentSurgeryDetails(surgeryById.get(String(item._id)) || null),
+    };
+    if (!includeClinical) return presented;
+    return {
+      ...presented,
+      prescriptions: prescriptions.filter((entry) => String(entry.submissionId) === String(item.id)).map((entry) => ({ ...entry, canEdit: false })),
+      remarks: remarks.filter((entry) => String(entry.submissionId) === String(item.id)).map((entry) => ({ ...entry, canEdit: false })),
+    };
+  });
 }
 
 export async function getSubmissionDetail(id, actor) {
   const submission = await getSubmissionForActor(actor, id);
-  const patientPromise = Patient.findById(submission.patient).exec();
+  const opened = Promise.all([
+    markSubmissionOpened(actor, submission._id),
+    markSubmissionNotificationsRead(actor, submission._id, submission.patientCode),
+  ]);
+  const patient = await Patient.findById(submission.patient).lean() || {
+    _id: submission.patient,
+    patientCode: submission.patientCode,
+    department: submission.department,
+    departmentCode: submission.departmentCode,
+    fullName: submission.patientName,
+    contactNumber: submission.contactNumber || '',
+    normalizedPhone: submission.normalizedPhone || '',
+    dateOfBirth: '',
+    gender: '',
+    nationality: '',
+    occupation: '',
+    city: '',
+    address: '',
+    cnicHash: '',
+    identity: null,
+  };
+  const canSeeLinked = [ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.DOCTOR].includes(actor.role);
   const includePrescriptions = actor.role !== ROLES.CLINIC_MANAGER;
   const includeDoctorRemarks = [ROLES.ADMIN, ROLES.DOCTOR, ROLES.CLINIC_MANAGER].includes(actor.role);
-  const [patient, linkedVisit, departmentFields, skinDetails, surgeryDetails, documents, prescriptions, remarks, voiceRecordings, history] = await Promise.all([
-    patientPromise,
-    [ROLES.ADMIN, ROLES.CLINIC_MANAGER, ROLES.DOCTOR].includes(actor.role)
-      ? patientPromise.then((loaded) => linkedVisitFor(loaded))
-      : null,
+  const [other, departmentFields, skinDetails, surgeryDetails, documents, prescriptions, remarks, voiceRecordings] = await Promise.all([
+    canSeeLinked ? findOtherDepartmentByCnic(patient) : null,
     FormField.find({
       departmentCode: submission.departmentCode,
       isActive: true,
@@ -482,12 +519,12 @@ export async function getSubmissionDetail(id, actor) {
     includePrescriptions ? loadPrescriptions([submission._id], actor, submission) : [],
     includeDoctorRemarks ? loadRemarks([submission._id], actor, submission) : [],
     listVoiceRecordings(submission._id, actor),
-    actor.role === ROLES.DOCTOR ? Promise.resolve([]) : patientPromise.then((loaded) => historyFor(loaded, submission, actor)),
   ]);
-  await Promise.all([
-    markSubmissionOpened(actor, submission._id),
-    markSubmissionNotificationsRead(actor, submission._id, submission.patientCode),
+  const [linkedVisit, history] = await Promise.all([
+    canSeeLinked ? linkedVisitFor(patient, other) : null,
+    actor.role === ROLES.DOCTOR ? Promise.resolve([]) : historyFor(patient, submission, actor, other),
   ]);
+  await opened;
   return {
     submission: presentSubmission(submission),
     patient: presentPatient(patient, { includeCnic: true }),

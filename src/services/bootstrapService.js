@@ -1,4 +1,5 @@
 import { Department } from '../models/Department.js';
+import { Patient } from '../models/Patient.js';
 import { MasterData } from '../models/MasterData.js';
 import { Procedure } from '../models/Procedure.js';
 import { PolicyNote } from '../models/PolicyNote.js';
@@ -12,8 +13,18 @@ import { invalidateCatalogCache } from './catalogService.js';
 
 const DENTAL_PROCEDURES = SURGERY_PROCEDURES;
 
+async function ensurePatientIndexes() {
+  const indexes = await Patient.collection.indexes().catch(() => []);
+  const current = indexes.find((item) => item.name === 'department_1_cnicHash_1');
+  if (current && current.partialFilterExpression?.cnicHash?.$gt !== '') {
+    await Patient.collection.dropIndex('department_1_cnicHash_1').catch(() => {});
+  }
+  await Patient.syncIndexes();
+}
+
 export async function ensureClinicFoundation() {
   await migrateSurgeryToDental();
+  await ensurePatientIndexes();
   await ensureFormFields();
   await ensureQrIntakeActor();
   const departments = [
@@ -99,6 +110,13 @@ export async function ensureClinicFoundation() {
       });
     } else if (!currentVersion.items?.length) {
       currentVersion.items = legacyItems;
+      await currentVersion.save();
+    } else if (currentVersion.items.includes('CNIC is mandatory at the time of registration.')) {
+      currentVersion.items = currentVersion.items.map((item) => (
+        item === 'CNIC is mandatory at the time of registration.'
+          ? 'CNIC is optional. Phone number is required at the time of registration.'
+          : item
+      ));
       await currentVersion.save();
     }
     if (String(policy.currentVersion || '') !== String(currentVersion._id) || !policy.isActive || policy.title !== dept.title) {
