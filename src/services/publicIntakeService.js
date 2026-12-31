@@ -14,6 +14,7 @@ import { createSubmission } from './submissionService.js';
 import { identifyPatient } from './patientService.js';
 import { ROLES } from '../constants/index.js';
 import { cacheGet, cacheSet } from '../utils/ttlCache.js';
+import { RETIRED_DENTAL_DETAIL_KEYS } from '../constants/formFields.js';
 
 const QR_USERNAME = 'qr.intake';
 const QR_EMAIL = 'qr-intake@internal.local';
@@ -79,10 +80,7 @@ export async function getPublicIntakeBundle(rawCode) {
   const hit = cacheGet(`public-intake:${departmentCode}`);
   if (hit) return hit;
 
-  const dentalTypes = departmentCode === 'DENTAL'
-    ? ['ANESTHESIA_TYPE', 'DIET', 'BLOOD_TEST_STATUS', 'SURGERY_LOCATION', 'MRI_STATUS']
-    : [];
-  const [department, policy, fields, occupations, nationalities, cities, referrals, procedures, ...dentalLists] = await Promise.all([
+  const [department, policy, fields, occupations, nationalities, cities, referrals, procedures] = await Promise.all([
     Department.findOne({ code: departmentCode, isActive: true }).lean(),
     getCurrentPolicy(departmentCode),
     FormField.find({ departmentCode, isActive: true }).sort({ section: 1, sortOrder: 1, label: 1 }).limit(300).lean(),
@@ -91,16 +89,14 @@ export async function getPublicIntakeBundle(rawCode) {
     MasterData.find({ type: 'CITY', isActive: true }).sort({ sortOrder: 1, label: 1 }).limit(300).lean(),
     MasterData.find({ type: 'REFERRAL_SOURCE', isActive: true }).sort({ sortOrder: 1, label: 1 }).limit(300).lean(),
     Procedure.find({ departmentCode, isActive: true }).sort({ name: 1 }).limit(300).lean(),
-    ...dentalTypes.map((type) => MasterData.find({ type, isActive: true }).sort({ sortOrder: 1, label: 1 }).limit(300).lean()),
   ]);
   if (!department) throw new ApiError(404, 'Department not found');
 
-  const dentalMasters = {};
-  dentalTypes.forEach((type, index) => { dentalMasters[type] = dentalLists[index]; });
-
+  const retiredDentalKeys = new Set(RETIRED_DENTAL_DETAIL_KEYS);
   const formFields = (fields || []).filter((field) => (
     String(field.label || '').trim().toLowerCase() !== 'xyz'
     && field.key !== 'xyz'
+    && !(departmentCode === 'DENTAL' && retiredDentalKeys.has(field.key))
   ));
 
   const data = {
@@ -117,7 +113,6 @@ export async function getPublicIntakeBundle(rawCode) {
       nationalities,
       cities,
       referrals,
-      ...dentalMasters,
     },
     procedures: procedures.map((item) => ({ id: item._id, name: item.name, value: String(item._id), label: item.name })),
     doctors: [],

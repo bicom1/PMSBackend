@@ -199,6 +199,10 @@ export const surgeryDetailsUpdateSchema = requestSchema({
     surgeryCost: z.union([z.literal(''), z.null(), z.coerce.number().min(0).finite()]).optional(),
     followUpSessions: z.union([z.number().int().min(0).max(500), z.literal(''), z.null()]).optional(),
     anyOther: z.string().max(2000).optional().or(z.literal('')),
+    fields: z.array(z.object({
+      key: z.string().trim().min(1).max(80),
+      value: z.string().max(2000).optional().or(z.literal('')),
+    }).strict()).max(50).optional(),
   }).strict(),
 });
 

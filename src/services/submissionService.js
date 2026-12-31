@@ -675,14 +675,7 @@ function renderHistoryPdf({ patient, history, includeClinical, documentsBySubmis
         ]);
         detailLine([['Referred by', item.referredByOther || item.referredByLabel]]);
         detailLine([['Clinic manager remark', item.operationalRemark]]);
-        if (item.surgeryDetails) {
-          const surgery = item.surgeryDetails;
-          detailLine([['Anesthesia', surgery.anesthesiaTypeLabel], ['Diet', surgery.dietLabel]]);
-          detailLine([['Blood test', surgery.bloodTestStatusLabel], ['Location', surgery.locationOfSurgeryLabel]]);
-          detailLine([['MRI', surgery.mriLabel], ['Cost', surgery.surgeryCost], ['Follow-up sessions', surgery.followUpSessions]]);
-          if (surgery.anyOther) detailLine([['Any other', surgery.anyOther]]);
-          surgery.fields?.forEach((field) => detailLine([[field.label, field.value]]));
-        }
+        item.surgeryDetails?.fields?.forEach((field) => detailLine([[field.label, field.value]]));
         item.skinDetails?.fields?.forEach((field) => detailLine([[field.label, field.value]]));
         const files = documentsBySubmission.get(String(item.id)) || [];
         if (files.length) detailLine([['Documents', files.join(', ')]]);
@@ -1074,6 +1067,21 @@ export async function updateSurgeryDetails(id, input, actor, req) {
   }
   if (Object.prototype.hasOwnProperty.call(input, 'anyOther')) {
     detail.anyOther = String(input.anyOther || '').trim();
+  }
+  if (Object.prototype.hasOwnProperty.call(input, 'fields')) {
+    const { FormField } = await import('../models/FormField.js');
+    const definitions = await FormField.find({
+      departmentCode: 'DENTAL',
+      isActive: true,
+      isSystem: false,
+    }).sort({ section: 1, sortOrder: 1, label: 1 });
+    const inputByKey = new Map((input.fields || []).map((field) => [field.key, String(field.value || '').trim().slice(0, 2000)]));
+    const existingByKey = new Map((detail.fields || []).map((field) => [field.key, field.value || '']));
+    detail.fields = definitions.map((definition) => ({
+      key: definition.key,
+      label: definition.label,
+      value: inputByKey.has(definition.key) ? inputByKey.get(definition.key) : (existingByKey.get(definition.key) || ''),
+    }));
   }
 
   await detail.save();

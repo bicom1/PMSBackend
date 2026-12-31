@@ -3,7 +3,7 @@ import { ApiError } from '../utils/ApiError.js';
 import { slugify } from '../utils/strings.js';
 import { writeAudit } from './auditService.js';
 import { AUDIT } from '../constants/index.js';
-import { DEFAULT_FORM_FIELDS } from '../constants/formFields.js';
+import { DEFAULT_FORM_FIELDS, RETIRED_DENTAL_DETAIL_KEYS } from '../constants/formFields.js';
 import { cacheWrap, catalogCacheKey } from '../utils/ttlCache.js';
 import { invalidateCatalogCache } from './catalogService.js';
 
@@ -48,29 +48,9 @@ export async function ensureFormFields() {
     { key: 'referredBy', isSystem: true },
     { $set: { placeholder: 'Select referral source' } },
   );
-  const dentalPlaceholders = {
-    anesthesiaType: 'Select anesthesia type',
-    diet: 'Select diet',
-    bloodTestStatus: 'Select blood test status',
-    locationOfSurgery: 'Select location of procedure',
-    mri: 'Select MRI status',
-    surgeryCost: 'Enter any amount (not a payment)',
-    followUpSessions: 'Select follow-up sessions',
-    anyOther: 'Any other notes',
-  };
-  for (const [key, placeholder] of Object.entries(dentalPlaceholders)) {
-    await FormField.updateMany(
-      { departmentCode: { $in: ['DENTAL', 'SURGERY'] }, key, isSystem: true },
-      { $set: { placeholder, departmentCode: 'DENTAL' } },
-    );
-  }
   await FormField.updateMany(
-    { departmentCode: 'DENTAL', key: 'surgeryCost', isSystem: true },
-    { $set: { label: 'Dental cost' } },
-  );
-  await FormField.updateMany(
-    { departmentCode: 'DENTAL', key: 'locationOfSurgery', isSystem: true },
-    { $set: { label: 'Location of procedure' } },
+    { departmentCode: { $in: ['DENTAL', 'SURGERY'] }, key: { $in: RETIRED_DENTAL_DETAIL_KEYS }, isSystem: true },
+    { $set: { isActive: false, departmentCode: 'DENTAL' } },
   );
   invalidateCatalogCache();
 }
