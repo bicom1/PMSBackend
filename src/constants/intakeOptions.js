@@ -49,6 +49,30 @@ export const SKIN_PROCEDURES = [
   'Pico laser',
 ];
 export const SURGERY_PROCEDURES = ['Consultation', 'Follow-up visit', 'Minor procedure', 'Day-care surgery', 'Major surgery', 'Other'];
+export const DENTAL_PROCEDURES = [
+  'Porcelain Dental veneers',
+  'Emax Dental veneers',
+  'Zirconia Dental veneers',
+  'Braces',
+  'Aligners',
+  'Dental Fillings',
+  'Teeth whitening',
+  'Scaling and polishing',
+  'Root Canal',
+  'Porcelain Dental Crowns',
+  'Zirconia Dental Crowns',
+  'Dental bridges',
+  'Dentures',
+  'Partial Dentures',
+  'Dental implants',
+  'Maryland Bridge',
+  'Composite Build-ups',
+  'Crown lengthening',
+  'Gum Grafting',
+  'Jaw surgery',
+  'Genioplasty',
+  'Chin implants',
+];
 
 export const INTAKE_OPTIONS = [
   ...countries.map((label, index) => option('NATIONALITY', label, { sortOrder: index })),

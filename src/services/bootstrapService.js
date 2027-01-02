@@ -5,13 +5,11 @@ import { Procedure } from '../models/Procedure.js';
 import { PolicyNote } from '../models/PolicyNote.js';
 import { PolicyVersion } from '../models/PolicyVersion.js';
 import { POLICY_DEPARTMENTS, POLICY_ITEMS } from '../constants/index.js';
-import { INTAKE_OPTIONS, SKIN_PROCEDURES, SURGERY_PROCEDURES } from '../constants/intakeOptions.js';
+import { INTAKE_OPTIONS, SKIN_PROCEDURES, DENTAL_PROCEDURES } from '../constants/intakeOptions.js';
 import { ensureFormFields } from './formFieldService.js';
 import { migrateSurgeryToDental } from './migrateSurgeryToDental.js';
 import { ensureQrIntakeActor } from './publicIntakeService.js';
 import { invalidateCatalogCache } from './catalogService.js';
-
-const DENTAL_PROCEDURES = SURGERY_PROCEDURES;
 
 async function ensurePatientIndexes() {
   const indexes = await Patient.collection.indexes().catch(() => []);
@@ -66,21 +64,17 @@ export async function ensureClinicFoundation() {
     for (const name of names) {
       await Procedure.updateOne(
         { department: department._id, name },
-        departmentCode === 'SKIN'
-          ? {
-            $set: { isActive: true, departmentCode },
-            $setOnInsert: { name, department: department._id, provisional: true },
-          }
-          : { $setOnInsert: { name, department: department._id, departmentCode, isActive: true, provisional: true } },
+        {
+          $set: { isActive: true, departmentCode },
+          $setOnInsert: { name, department: department._id, provisional: true },
+        },
         { upsert: true },
       );
     }
-    if (departmentCode === 'SKIN') {
-      await Procedure.updateMany(
-        { department: department._id, name: { $nin: names } },
-        { $set: { isActive: false } },
-      );
-    }
+    await Procedure.updateMany(
+      { department: department._id, name: { $nin: names } },
+      { $set: { isActive: false } },
+    );
   }
   invalidateCatalogCache();
 
